@@ -149,7 +149,7 @@ where
             Ok::<_, AudioError>((name, pcm.duration_ms()))
         }
         .await;
-        let usage = client.usage();
+        let usage = client.take_usage_and_seal(UsageStep::Recording, exam.clone());
         tracing::info!(
             job = %job_id,
             requests = usage.requests,

@@ -9,7 +9,9 @@
 //! `SPEECH_CACHE_HOURS` are deleted by the hourly clean-up; 0 turns the cache
 //! off.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, SystemTime};
 
 use sha2::{Digest, Sha256};
@@ -55,21 +57,49 @@ pub async fn speak(
     speak_in(directory.as_deref(), client, request, reuse).await
 }
 
-async fn speak_in(
-    directory: Option<&Path>,
-    client: &GeminiClient,
-    request: &SpeechRequest,
-    reuse: Reuse,
-) -> Result<Pcm16, TtsError> {
-    let Some(directory) = directory else {
-        return Ok(client.synthesize(request).await?);
+/// Per-path single-flight locks so concurrent `Reuse::Allow` cache misses for
+/// the same chunk coalesce onto a single synthesis request.
+static IN_FLIGHT: OnceLock<std::sync::Mutex<HashMap<PathBuf, Arc<tokio::sync::Mutex<()>>>>> =
+    OnceLock::new();
+
+fn acquire_key_lock(path: &Path) -> Arc<tokio::sync::Mutex<()>> {
+    let map = IN_FLIGHT.get_or_init(|| std::sync::Mutex::new(HashMap::new()));
+    let mut guard = map.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    guard
+        .entry(path.to_path_buf())
+        .or_insert_with(|| Arc::new(tokio::sync::Mutex::new(())))
+        .clone()
+}
+
+fn release_key_lock(path: &Path, lock: &Arc<tokio::sync::Mutex<()>>) {
+    let Some(map) = IN_FLIGHT.get() else {
+        return;
     };
-    let key = key_for(client.tts_model(), request);
-    let path = directory.join(format!("{key}.wav"));
-    let hit = match cached_path(directory, &key, reuse) {
-        Some(cached) => read(cached).await,
-        None => None,
-    };
+    let mut guard = map.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    if guard
+        .get(path)
+        .is_some_and(|existing| Arc::ptr_eq(existing, lock))
+        && Arc::strong_count(lock) <= 2
+    {
+        guard.remove(path);
+    }
+}
+
+struct KeyLockGuard {
+    path: PathBuf,
+    lock: Arc<tokio::sync::Mutex<()>>,
+    guard: Option<tokio::sync::OwnedMutexGuard<()>>,
+}
+
+impl Drop for KeyLockGuard {
+    fn drop(&mut self) {
+        // Drop the owned mutex guard before checking strong_count in `release_key_lock`.
+        self.guard.take();
+        release_key_lock(&self.path, &self.lock);
+    }
+}
+
+fn log_speech_chunk(key: &str, hit: bool, request: &SpeechRequest) {
     let voices: Vec<String> = request
         .voices
         .iter()
@@ -77,7 +107,7 @@ async fn speak_in(
         .collect();
     tracing::info!(
         key = %key,
-        hit = hit.is_some(),
+        hit,
         voices = %voices.join(","),
         turns = request.turns.len(),
         words = request
@@ -87,20 +117,86 @@ async fn speak_in(
             .sum::<usize>(),
         "speech chunk"
     );
-    if let Some(pcm) = hit {
-        client.add_usage(&Usage {
-            reused: 1,
-            ..Usage::default()
-        });
+}
+
+async fn speak_in(
+    directory: Option<&Path>,
+    client: &GeminiClient,
+    request: &SpeechRequest,
+    reuse: Reuse,
+) -> Result<Pcm16, TtsError> {
+    let hit_client = client.clone();
+    let synth_client = client.clone();
+    speak_with(
+        directory,
+        client.tts_model(),
+        request,
+        reuse,
+        move || {
+            hit_client.add_usage(&Usage {
+                reused: 1,
+                ..Usage::default()
+            });
+        },
+        move |req| async move {
+            let result = synth_client.synthesize(&req).await;
+            synth_client.flush_late_usage().await;
+            result.map_err(TtsError::from)
+        },
+    )
+    .await
+}
+
+async fn speak_with<F, Fut, H>(
+    directory: Option<&Path>,
+    model: &str,
+    request: &SpeechRequest,
+    reuse: Reuse,
+    on_hit: H,
+    synth: F,
+) -> Result<Pcm16, TtsError>
+where
+    F: FnOnce(SpeechRequest) -> Fut + Send + 'static,
+    Fut: std::future::Future<Output = Result<Pcm16, TtsError>> + Send + 'static,
+    H: Fn(),
+{
+    let Some(directory) = directory else {
+        return synth(request.clone()).await;
+    };
+    let key = key_for(model, request);
+    let path = directory.join(format!("{key}.wav"));
+    if let Some(cached) = cached_path(directory, &key, reuse)
+        && let Some(pcm) = read(cached).await
+    {
+        log_speech_chunk(&key, true, request);
+        on_hit();
         return Ok(pcm);
     }
+    let key_guard = if reuse == Reuse::Allow {
+        let lock = acquire_key_lock(&path);
+        let guard = lock.clone().lock_owned().await;
+        let key_guard = KeyLockGuard {
+            path: path.clone(),
+            lock,
+            guard: Some(guard),
+        };
+        if let Some(pcm) = read(path.clone()).await {
+            log_speech_chunk(&key, true, request);
+            on_hit();
+            return Ok(pcm);
+        }
+        Some(key_guard)
+    } else {
+        None
+    };
+    log_speech_chunk(&key, false, request);
     // Run on its own task: a chunk Google is already reading is finished and
     // stored even if the job that asked for it fails or is dropped meanwhile,
-    // so it is never paid for twice. (Its spend reaches the job's ledger
-    // entry only if it ends before the job does.)
-    let (client, request) = (client.clone(), request.clone());
+    // so it is never paid for twice, and any late spend flushes to the ledger.
+    let request = request.clone();
     let made = tokio::spawn(async move {
-        let pcm = client.synthesize(&request).await?;
+        let _key_guard = key_guard;
+        let pcm = synth(request).await?;
         let wav = pcm.to_wav();
         let written = tokio::task::spawn_blocking(move || write(&path, &wav)).await;
         if let Ok(Err(e)) | Err(e) = written.map_err(|e| e.to_string()) {
@@ -335,5 +431,161 @@ mod tests {
             .unwrap();
         assert_eq!(purge_older_than(dir.path(), Duration::from_secs(86_400)), 1);
         assert!(fresh.exists() && !stale.exists());
+    }
+
+    #[tokio::test]
+    async fn concurrent_cache_misses_synthesize_only_once() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let dir = tempfile::tempdir().unwrap();
+        let client = offline_client();
+        let wanted = request("Concurrent cache miss words.");
+        let calls = Arc::new(AtomicUsize::new(0));
+
+        let spawn_allow = || {
+            let dir_path = dir.path().to_path_buf();
+            let model = client.tts_model().to_string();
+            let req = wanted.clone();
+            let hit_client = client.clone();
+            let calls = calls.clone();
+            tokio::spawn(async move {
+                speak_with(
+                    Some(&dir_path),
+                    &model,
+                    &req,
+                    Reuse::Allow,
+                    move || {
+                        hit_client.add_usage(&Usage {
+                            reused: 1,
+                            ..Usage::default()
+                        });
+                    },
+                    move |_req| async move {
+                        calls.fetch_add(1, Ordering::SeqCst);
+                        tokio::time::sleep(Duration::from_millis(50)).await;
+                        Ok(Pcm16::silence(120, 24_000))
+                    },
+                )
+                .await
+            })
+        };
+
+        let (a, b) = tokio::join!(spawn_allow(), spawn_allow());
+        assert_eq!(a.unwrap().unwrap(), Pcm16::silence(120, 24_000));
+        assert_eq!(b.unwrap().unwrap(), Pcm16::silence(120, 24_000));
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        assert_eq!(client.usage().reused, 1);
+
+        // `Reuse::Refresh` still synthesises afresh and overwrites the cache.
+        let calls_refresh = calls.clone();
+        let refreshed = speak_with(
+            Some(dir.path()),
+            client.tts_model(),
+            &wanted,
+            Reuse::Refresh,
+            || {},
+            move |_req| async move {
+                calls_refresh.fetch_add(1, Ordering::SeqCst);
+                Ok(Pcm16::silence(200, 24_000))
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(refreshed, Pcm16::silence(200, 24_000));
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
+    }
+
+    #[tokio::test]
+    async fn late_chunk_usage_after_job_failure_is_flushed_to_ledger() {
+        use crate::domain::UsageStep;
+        use crate::infrastructure::usage::UsageStore;
+        use futures_util::stream::{self, StreamExt, TryStreamExt};
+        use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
+
+        let dir = tempfile::tempdir().unwrap();
+        let pool = SqlitePoolOptions::new()
+            .max_connections(2)
+            .connect_with(
+                SqliteConnectOptions::new()
+                    .filename(dir.path().join("usage.db"))
+                    .create_if_missing(true),
+            )
+            .await
+            .unwrap();
+        crate::infrastructure::usage::create_schema(&pool)
+            .await
+            .unwrap();
+        let u2 = pool.clone();
+        let usage_store = UsageStore::with_pool(pool);
+
+        let client = offline_client();
+        let exam_id = "exam-f5-test";
+        let req_fail = request("Failing chunk.");
+        let req_slow = request("Slow finishing chunk.");
+
+        let c1 = client.clone();
+        let c2 = client.clone();
+        let d1 = dir.path().to_path_buf();
+        let d2 = dir.path().to_path_buf();
+
+        let futs = vec![
+            Box::pin(speak_with(
+                Some(&d1),
+                c1.tts_model(),
+                &req_fail,
+                Reuse::Allow,
+                || {},
+                move |_req| async move {
+                    Err(TtsError::Llm(crate::infrastructure::llm::LlmError::Busy))
+                },
+            ))
+                as std::pin::Pin<
+                    Box<dyn std::future::Future<Output = Result<Pcm16, TtsError>> + Send>,
+                >,
+            Box::pin(speak_with(
+                Some(&d2),
+                client.tts_model(),
+                &req_slow,
+                Reuse::Allow,
+                || {},
+                move |_req| async move {
+                    tokio::time::sleep(Duration::from_millis(60)).await;
+                    c2.add_usage(&Usage {
+                        requests: 1,
+                        micro_usd: 123,
+                        ..Usage::default()
+                    });
+                    c2.flush_late_usage_to(&UsageStore::with_pool(u2))
+                        .await
+                        .unwrap();
+                    Ok(Pcm16::silence(100, 24_000))
+                },
+            )),
+        ];
+
+        // Mimic `synthesize_passage` failing early when chunk 1 errors.
+        let outcome: Result<Vec<Pcm16>, TtsError> =
+            stream::iter(futs).buffered(2).try_collect().await;
+        assert!(outcome.is_err());
+
+        let initial = client.take_usage_and_seal(UsageStep::Recording, Some(exam_id.into()));
+        assert_eq!((initial.requests, initial.micro_usd), (0, 0));
+        usage_store
+            .record(
+                UsageStep::Recording,
+                Some(exam_id),
+                client.tts_model(),
+                &initial,
+            )
+            .await
+            .unwrap();
+
+        // Wait for the detached second chunk to complete and flush its late spend.
+        tokio::time::sleep(Duration::from_millis(120)).await;
+        client.flush_late_usage_to(&usage_store).await.unwrap();
+
+        let recorded = usage_store.for_exam(exam_id).await.unwrap();
+        assert_eq!(recorded.recordings.requests, 1);
+        assert_eq!(recorded.recordings.micro_usd, 123);
     }
 }

@@ -295,6 +295,12 @@ enum Retry {
     BeforeWork,
 }
 
+#[derive(Default)]
+struct UsageMeter {
+    usage: Usage,
+    sealed: Option<(crate::domain::UsageStep, Option<String>)>,
+}
+
 #[derive(Clone)]
 pub struct GeminiClient {
     http: reqwest::Client,
@@ -303,7 +309,7 @@ pub struct GeminiClient {
     tts_model: String,
     thinking_level: String,
     /// Shared by clones, so the parts of one exam job add to one total.
-    meter: Arc<Mutex<Usage>>,
+    meter: Arc<Mutex<UsageMeter>>,
 }
 
 impl GeminiClient {
@@ -360,7 +366,7 @@ impl GeminiClient {
             text_model,
             tts_model,
             thinking_level,
-            meter: Arc::new(Mutex::new(Usage::default())),
+            meter: Arc::new(Mutex::new(UsageMeter::default())),
         })
     }
 
@@ -384,15 +390,74 @@ impl GeminiClient {
 
     /// Everything this client (and its clones) has been billed for so far.
     pub fn usage(&self) -> Usage {
-        self.meter.lock().map(|usage| *usage).unwrap_or_default()
+        self.meter
+            .lock()
+            .map(|meter| meter.usage)
+            .unwrap_or_default()
     }
 
     /// Adds usage that did not come from a response, such as a speech request
     /// answered from the local cache.
     pub fn add_usage(&self, usage: &Usage) {
         if let Ok(mut meter) = self.meter.lock() {
-            meter.add(usage);
+            meter.usage.add(usage);
         }
+    }
+
+    /// Atomically takes accumulated usage and marks the meter sealed so any
+    /// detached chunk finishing later flushes its own delta to the ledger.
+    pub fn take_usage_and_seal(
+        &self,
+        step: crate::domain::UsageStep,
+        exam: Option<String>,
+    ) -> Usage {
+        let Ok(mut meter) = self.meter.lock() else {
+            return Usage::default();
+        };
+        let taken = std::mem::take(&mut meter.usage);
+        meter.sealed = Some((step, exam));
+        taken
+    }
+
+    fn take_sealed_delta(&self) -> Option<(crate::domain::UsageStep, Option<String>, Usage)> {
+        let Ok(mut meter) = self.meter.lock() else {
+            return None;
+        };
+        let (step, exam) = meter.sealed.clone()?;
+        if meter.usage.is_empty() {
+            return None;
+        }
+        Some((step, exam, std::mem::take(&mut meter.usage)))
+    }
+
+    /// Records any usage added after `take_usage_and_seal` (e.g. a detached TTS
+    /// chunk that finished after an earlier chunk failed the job).
+    pub async fn flush_late_usage(&self) {
+        let Some((step, exam, delta)) = self.take_sealed_delta() else {
+            return;
+        };
+        tracing::info!(
+            step = step.key(),
+            requests = delta.requests,
+            reused = delta.reused,
+            output_tokens = delta.output_tokens,
+            micro_usd = delta.micro_usd,
+            "late chunk spend"
+        );
+        crate::infrastructure::usage::record(step, exam.as_deref(), self.tts_model(), &delta).await;
+    }
+
+    #[cfg(test)]
+    pub(crate) async fn flush_late_usage_to(
+        &self,
+        store: &crate::infrastructure::usage::UsageStore,
+    ) -> Result<(), sqlx::Error> {
+        let Some((step, exam, delta)) = self.take_sealed_delta() else {
+            return Ok(());
+        };
+        store
+            .record(step, exam.as_deref(), self.tts_model(), &delta)
+            .await
     }
 
     /// Plain text completion.

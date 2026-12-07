@@ -36,6 +36,7 @@ use dioxus::prelude::*;
 use futures_util::future::{join, join_all};
 use uuid::Uuid;
 
+use super::navbar::DebugInfoBox;
 use crate::application::audio::{audio_url, start_exam_audio};
 use crate::application::exams::{
     DeleteOutcome, ExamSummary, SaveOutcome, SavedExam, delete_exam, list_exams, load_exam,
@@ -1093,6 +1094,10 @@ pub fn ExamView() -> Element {
                     onclick: handle_generate_exam,
                     if busy { "Working..." } else { "Generate the whole exam" }
                 }
+            }
+
+            DebugInfoBox {
+                text: format_exam_debug_info(&current, None),
             }
 
             if let Some((i, k)) = current.editing_speaker {
@@ -2351,5 +2356,130 @@ impl Drop for UnloadGuard {
                 self.0.as_ref().unchecked_ref(),
             );
         }
+    }
+}
+
+/// Formats safe diagnostic metadata for the Whole exam page (never API keys or prompts).
+pub(crate) fn format_exam_debug_info(state: &ExamState, stamp: Option<&str>) -> String {
+    format_exam_debug_fields(
+        state.format,
+        state.text_provider,
+        &state.exam,
+        &state.work,
+        &state.audio,
+        &state.save,
+        state.library_error.as_deref(),
+        state.audio_script_stale(),
+        !state.parts_recorded_differently().is_empty(),
+        stamp,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn format_exam_debug_fields(
+    format: FormatId,
+    text_provider: Option<TextProvider>,
+    exam: &Exam,
+    work: &[PartWork],
+    audio: &AudioWork,
+    save: &SaveWork,
+    library_error: Option<&str>,
+    script_stale: bool,
+    voices_stale: bool,
+    stamp: Option<&str>,
+) -> String {
+    let mut lines = vec![
+        format!("version: v{}", env!("CARGO_PKG_VERSION")),
+        "page: Whole exam".to_string(),
+        format!("format: {}", format.key()),
+        format!(
+            "text_provider: {}",
+            text_provider.map_or("default", TextProvider::key)
+        ),
+        format!("exam_id: {}", exam.id),
+        format!("revision: {}", save.revision),
+        format!(
+            "recording_job: {}",
+            audio.job_id.as_deref().unwrap_or("none")
+        ),
+        format!("stale: script={script_stale}, voices={voices_stale}"),
+    ];
+    if let Some(stamp) = stamp {
+        lines.push(format!("time: {stamp}"));
+    }
+    let mut errors = Vec::new();
+    if let Some(err) = library_error {
+        errors.push(format!("library: {err}"));
+    }
+    if let Step::Failed(err) = &save.step {
+        errors.push(format!("save: {err}"));
+    }
+    if let Step::Failed(err) = &audio.step {
+        errors.push(format!("audio: {err}"));
+    }
+    for (i, w) in work.iter().enumerate() {
+        let part_num = exam
+            .parts
+            .get(i)
+            .map_or(i + 1, |p| usize::from(p.spec.number));
+        if let Step::Failed(err) = &w.topic_step {
+            errors.push(format!("part{part_num}.topic: {err}"));
+        }
+        if let Step::Failed(err) = &w.script_step {
+            errors.push(format!("part{part_num}.script: {err}"));
+        }
+        if let Step::Failed(err) = &w.tasks_step {
+            errors.push(format!("part{part_num}.tasks: {err}"));
+        }
+    }
+    if errors.is_empty() {
+        lines.push("errors: none".to_string());
+    } else {
+        lines.push("errors:".to_string());
+        for err in errors {
+            lines.push(format!("  - {err}"));
+        }
+    }
+    lines.join("\n")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::domain::ExamFormat;
+
+    #[test]
+    fn exam_debug_info_lists_ids_and_errors_without_secrets() {
+        let exam = Exam::new(ExamFormat::ielts_listening(), "Mock", "");
+        let mut work = vec![PartWork::default(); exam.parts.len()];
+        work[1].script_step = Step::Failed("503 busy".into());
+        let mut audio = AudioWork::default();
+        audio.job_id = Some("job-exam-42".into());
+        let mut save = SaveWork::default();
+        save.revision = 4;
+
+        let text = format_exam_debug_fields(
+            FormatId::IeltsListening,
+            Some(TextProvider::Gemini),
+            &exam,
+            &work,
+            &audio,
+            &save,
+            None,
+            true,
+            false,
+            Some("07-12-2026_18-30-00"),
+        );
+        assert!(text.contains(&format!("version: v{}", env!("CARGO_PKG_VERSION"))));
+        assert!(text.contains("page: Whole exam"));
+        assert!(text.contains("format: ielts"));
+        assert!(text.contains("text_provider: gemini"));
+        assert!(text.contains(&format!("exam_id: {}", exam.id)));
+        assert!(text.contains("revision: 4"));
+        assert!(text.contains("recording_job: job-exam-42"));
+        assert!(text.contains("stale: script=true, voices=false"));
+        assert!(text.contains("part2.script: 503 busy"));
+        assert!(!text.contains("GEMINI_API_KEY"));
+        assert!(!text.contains("ANTHROPIC_API_KEY"));
     }
 }

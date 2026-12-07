@@ -25,6 +25,7 @@
 use dioxus::core::spawn_forever;
 use dioxus::prelude::*;
 
+use super::navbar::DebugInfoBox;
 use crate::application::audio::{audio_url, start_part_audio};
 use crate::application::passages::generate_passage;
 use crate::application::tasks::generate_task;
@@ -1026,6 +1027,10 @@ pub fn Home() -> Element {
                 }
             }
 
+            DebugInfoBox {
+                text: format_part_debug_info(&state(), None),
+            }
+
             if let Some((message, submessage)) = state().busy_message() {
                 LoadingPopup {
                     message,
@@ -1342,5 +1347,83 @@ async fn fetch_audio(mut state: Signal<HomeState>, run: u32, job_id: String) {
     };
     if ready && prefs::auto_download() {
         download_part_wav(state);
+    }
+}
+
+/// Formats safe diagnostic metadata for the One part page (never API keys or prompts).
+pub(crate) fn format_part_debug_info(state: &HomeState, stamp: Option<&str>) -> String {
+    let mut lines = vec![
+        format!("version: v{}", env!("CARGO_PKG_VERSION")),
+        "page: One part".to_string(),
+        format!("format: {}", state.format.key()),
+        format!("part: {}", state.part),
+        format!(
+            "text_provider: {}",
+            state.text_provider.map_or("default", TextProvider::key)
+        ),
+        format!(
+            "recording_job: {}",
+            state.audio_job_id.as_deref().unwrap_or("none")
+        ),
+        format!(
+            "stale: script={}, voices={}",
+            state.recording_script_stale(),
+            state.recording_stale()
+        ),
+    ];
+    if let Some(stamp) = stamp {
+        lines.push(format!("time: {stamp}"));
+    }
+    let mut errors = Vec::new();
+    if let Some(err) = &state.topic_error {
+        errors.push(format!("topic: {err}"));
+    }
+    if let Some(err) = &state.script_error {
+        errors.push(format!("script: {err}"));
+    }
+    if let Some(err) = &state.tasks_error {
+        errors.push(format!("tasks: {err}"));
+    }
+    if let Some(err) = &state.audio_error {
+        errors.push(format!("audio: {err}"));
+    }
+    if let Some(note) = &state.pipeline_note {
+        errors.push(format!("note: {note}"));
+    }
+    if errors.is_empty() {
+        lines.push("errors: none".to_string());
+    } else {
+        lines.push("errors:".to_string());
+        for err in errors {
+            lines.push(format!("  - {err}"));
+        }
+    }
+    lines.join("\n")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn part_debug_info_lists_metadata_and_errors_without_secrets() {
+        let mut state = HomeState::default();
+        state.format = FormatId::IeltsListening;
+        state.part = 3;
+        state.text_provider = Some(TextProvider::Anthropic);
+        state.audio_job_id = Some("job-part-99".into());
+        state.script_error = Some("503 busy".into());
+
+        let text = format_part_debug_info(&state, Some("07-12-2026_18-30-00"));
+        assert!(text.contains(&format!("version: v{}", env!("CARGO_PKG_VERSION"))));
+        assert!(text.contains("page: One part"));
+        assert!(text.contains("format: ielts"));
+        assert!(text.contains("part: 3"));
+        assert!(text.contains("text_provider: anthropic"));
+        assert!(text.contains("recording_job: job-part-99"));
+        assert!(text.contains("time: 07-12-2026_18-30-00"));
+        assert!(text.contains("script: 503 busy"));
+        assert!(!text.contains("GEMINI_API_KEY"));
+        assert!(!text.contains("ANTHROPIC_API_KEY"));
     }
 }

@@ -1,0 +1,31 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  check-and-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install system dependencies
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends pkg-config libssl-dev
+      - name: Install Rust 1.92
+        uses: dtolnay/rust-toolchain@1.92
+        with:
+          components: rustfmt
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+      - name: Format check
+        run: cargo fmt --check
+      - name: Check default browser feature
+        run: cargo check --locked
+      - name: Check server feature
+        run: cargo check --features server --no-default-features --locked
+      - name: Check wasm32 target
+        run: cargo check --target wasm32-unknown-unknown --locked
+      - name: Run default unit tests (free)
+        run: cargo test --locked
+      - name: Run server unit tests (free)
+        run: cargo test --features server --no-default-features --locked

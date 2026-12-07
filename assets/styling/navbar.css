@@ -42,3 +42,5 @@
 .save-confirm-backdrop { position: fixed; inset: 0; z-index: 1100; display: grid; place-items: center; padding: 1rem; background: #0008; }
 .save-confirm { width: min(100%, 560px); padding: 1.5rem; border-radius: 10px; background: white; color: #252525; box-shadow: 0 12px 50px #0004; }
 .save-confirm button { margin: .5rem .5rem 0 0; }
+.nav-version { margin-left: auto; color: #94a3b8; font-size: 0.85rem; font-family: monospace; }
+.debug-info { max-width: 1200px; margin: 1.5rem auto 0; }

@@ -41,11 +41,54 @@ pub fn Navbar() -> Element {
                 to: Route::ExamView {},
                 "Whole exam"
             }
+            span { class: "nav-version", "v{env!(\"CARGO_PKG_VERSION\")}" }
         }
 
         KeySetup {}
         SaveStatusPanel {}
 
         Outlet::<Route> {}
+    }
+}
+
+/// Collapsible diagnostics box for alpha testers: displays non-secret run
+/// identifiers and errors, with one-click clipboard copy.
+#[component]
+pub fn DebugInfoBox(text: String) -> Element {
+    let mut copied = use_signal(|| false);
+    let mut mounted = use_signal(|| false);
+    use_effect(move || mounted.set(true));
+
+    let displayed = if mounted() {
+        format!("{text}\ntime: {}", crate::ui::clock::now_stamp().label())
+    } else {
+        text.clone()
+    };
+
+    rsx! {
+        details { class: "preview debug-info",
+            summary { "Debug info (v{env!(\"CARGO_PKG_VERSION\")})" }
+            div { class: "editor-actions",
+                button {
+                    class: "edit-task-button",
+                    onclick: move |_| {
+                        let payload = format!("{text}\ntime: {}", crate::ui::clock::now_stamp().label());
+                        copied.set(true);
+                        spawn(async move {
+                            if let Ok(escaped) = serde_json::to_string(&payload) {
+                                let _ = document::eval(&format!(
+                                    "navigator.clipboard?.writeText({escaped});"
+                                ))
+                                .await;
+                            }
+                            crate::ui::jobs::sleep_ms(2_000).await;
+                            copied.set(false);
+                        });
+                    },
+                    if copied() { "Copied" } else { "Copy debug info" }
+                }
+            }
+            pre { class: "script-content", "{displayed}" }
+        }
     }
 }

@@ -1,18 +1,22 @@
 # ROADMAP — Máy chủ Windows luôn bật, mở ra Internet qua Cloudflare Tunnel
 
+> 🌐 **Tiếng Việt** · [English](../en/roadmap.md)
+
+> [!NOTE]
+> **Cập nhật hiện trạng (`v0.11.1` — 2026-12-07):** Mốc gia cố app **G1** đã phát hành trong `v0.9.0`; toàn bộ 6 lỗi trọng yếu **F1–F6**, chẩn đoán alpha (`DebugInfoBox`, hiển thị phiên bản trên thanh điều hướng) và GitHub Actions CI miễn phí đã hoàn tất trong **`v0.11.1`**. Các giai đoạn hạ tầng **G2–G4** (cài dịch vụ NSSM, gia cố `cloudflared`, bật Access + Tunnel) và các hạng mục tồn đọng (như `B2` job văn bản bất đồng bộ, `B4` xác thực JWT) vẫn là bước triển khai tiếp theo.
+
 Kế hoạch triển khai: chạy app thành Windows service bằng NSSM, tự chạy lại sau
 khi khởi động lại máy, mất điện hay crash; mở cho giáo viên ngoài mạng qua
 Cloudflare Tunnel với domain `ielts-ai-master.co.uk`, có Cloudflare Access đứng
-trước. **0.9.0 (2026-10-07) phát hành phần sửa app (G1)**; installer service,
-gia cố `cloudflared` và lên sóng (G2–G5) đi ở bản sau.
+trước. **0.9.0 (2026-10-07) phát hành phần sửa app (G1)**; bản **0.11.1 (2026-12-07)** hoàn tất vá lỗi Closed Alpha; installer service, gia cố `cloudflared` và lên sóng (G2–G5) đi ở giai đoạn vận hành.
 
-Lộ trình **sản phẩm** (MP3, đăng nhập, tạo lại một câu…) vẫn ở
-[`docs/architecture.md`](docs/architecture.md#roadmap-in-order). File này chỉ
+Lộ trình **sản phẩm** (MP3, đăng nhập, tạo lại một câu…) nằm ở
+[`architecture.md`](architecture.md#lộ-trình-sản-phẩm-theo-thứ-tự). File này chỉ
 theo dõi việc triển khai. Khi xong, mục 2 của lộ trình đó ("Authentication …
 or Cloudflare Access") được giải quyết một nửa: Access chặn người lạ, app vẫn
 chưa biết từng người dùng (xem B4).
 
-Cập nhật lần cuối: **2026-10-14**.
+Cập nhật lần cuối: **2026-12-07**.
 
 ---
 
@@ -125,13 +129,13 @@ Máy: **Windows 11 IoT Enterprise LTSC 2024**, build 26100. Không có sản ph�
 **App (0.8.0)**
 
 - Server là app console, đã bắt Ctrl+C và Ctrl+Break để tắt êm
-  ([startup.rs:104](src/infrastructure/startup.rs:104)). NSSM dừng service bằng
+  ([startup.rs:104](../../src/infrastructure/startup.rs#L104)). NSSM dừng service bằng
   `CTRL_C_EVENT` gửi tới console riêng của app, nên khớp.
 - Không có `--portable` thì app không mở trình duyệt và đọc `.env` trong thư
-  mục `--config-dir` ([config.rs:146](src/infrastructure/config.rs:146)).
+  mục `--config-dir` ([config.rs:146](../../src/infrastructure/config.rs#L146)).
 - API key hiện nằm trong biến môi trường của **người dùng** (HKCU). Service
   không đọc được HKCU của người dùng đó, nên phải đặt key vào `.env` của service.
-- `local_server()` ([settings.rs:81](src/application/settings.rs:81)) chỉ xem
+- `local_server()` ([settings.rs:81](../../src/application/settings.rs#L81)) chỉ xem
   địa chỉ bind. Xem A1.
 - Job ghi âm chạy dở không được dọn khi server tắt. Xem A2.
 
@@ -142,7 +146,7 @@ Máy: **Windows 11 IoT Enterprise LTSC 2024**, build 26100. Không có sản ph�
 | # | Quyết định | Lý do | Phương án đã loại |
 |---|---|---|---|
 | D1 | Dùng **NSSM 2.24-101 đang có** | Không cần sửa code để thành service; đã cài sẵn | WinSW (đứng yên từ 2023, cần .NET), Servy (.NET, GUI, nặng cho một EXE), Task Scheduler (không có tín hiệu dừng, tự dừng sau 72 giờ) |
-| D2 | Chạy thẳng `server.exe` + `public\` trong `C:\Program Files\ListeningExamGenerator` | EXE portable giải nén payload vào `%TEMP%` mỗi lần chạy ([main.rs:79](tools/portable-launcher/src/main.rs:79)); bị NSSM kill thì để lại rác; còn tự mở trình duyệt | Chạy EXE portable dưới NSSM |
+| D2 | Chạy thẳng `server.exe` + `public\` trong `C:\Program Files\ListeningExamGenerator` | EXE portable giải nén payload vào `%TEMP%` mỗi lần chạy ([main.rs:79](../../tools/portable-launcher/src/main.rs#L79)); bị NSSM kill thì để lại rác; còn tự mở trình duyệt | Chạy EXE portable dưới NSSM |
 | D3 | Tài khoản ảo `NT SERVICE\ListeningExamGenerator` | Ít quyền hơn LocalSystem, không có mật khẩu phải quản lý | LocalSystem (service cũ dùng), tài khoản người dùng có mật khẩu |
 | D4 | API key trong `.env` của thư mục cấu hình, ACL chỉ cho Administrators, SYSTEM và service | Service không thấy HKCU; `AppEnvironmentExtra` lưu trong registry mà Users đọc được; biến môi trường máy thì mọi tiến trình đều đọc được và lại thắng `.env` | `AppEnvironmentExtra`, biến môi trường máy |
 | D5 | Tunnel trỏ vào **cổng riêng 8081**; cổng 8080 chỉ dùng tại máy; thêm lớp chặn theo header | Cổng riêng không phụ thuộc vào việc Cloudflare gửi header nào; header là lớp thứ hai nếu ai đó trỏ nhầm route vào 8080 | Chỉ kiểm tra header; tắt hẳn nhập key và Voice Design cho cả máy |
@@ -163,7 +167,7 @@ từ 2017, file không được ký). Lúc đó làm B1.
 
 ## G1 — Sửa app
 
-**Đã làm trong 0.9.0.** Thiết kế cuối cùng nằm trong `docs/architecture.md`
+**Đã làm trong 0.9.0 (và gia cố thêm ở 0.11.1).** Thiết kế cuối cùng nằm trong `architecture.md`
 (mục *Request origin* và *Instances and takeover*) và CHANGELOG 0.9.0. Phần
 dưới là kế hoạch ban đầu; khác biệt chính sau hai vòng review: thêm luật
 `Host`/`Origin`/`Sec-Fetch-Site` cho request cục bộ; `PUBLIC_HOST` bắt buộc đi
@@ -230,10 +234,10 @@ test xanh.
 trong bảng `jobs` vẫn ở `pending` / `processing`:
 
 - trình duyệt chờ tới hạn 15 phút (part) hay 45 phút (cả đề)
-  ([ui/jobs.rs:13](src/ui/jobs.rs:13)) mới bỏ;
+  ([ui/jobs.rs:13](../../src/ui/jobs.rs#L13)) mới bỏ;
 - trang Exam mở lại một đề vẫn hỏi trạng thái một job không bao giờ xong;
 - các job này vẫn tính vào `MAX_ACTIVE_JOBS = 10`
-  ([audio.rs:28](src/application/audio.rs:28)) cho tới khi bị dọn sau
+  ([audio.rs:28](../../src/application/audio.rs#L28)) cho tới khi bị dọn sau
   `AUDIO_RETENTION_HOURS` (không bao giờ nếu là 0).
 
 Có service tự khởi động lại (crash, Windows Update ban đêm) thì chuyện này xảy
@@ -252,7 +256,7 @@ thay vì chờ.
 ### A3. `Cache-Control` cho audio và mẫu giọng
 
 `/audio/{job_id}` và `/voice-sample/{voice_id}`
-([serve.rs:24](src/infrastructure/jobs/serve.rs:24)) không có đuôi file nên
+([serve.rs:24](../../src/infrastructure/jobs/serve.rs#L24)) không có đuôi file nên
 Cloudflare mặc định không cache. Vẫn thêm `Cache-Control: private, no-store`
 (cả cho 404) để không phụ thuộc vào mặc định đó. Test: header có mặt; `Range`
 vẫn trả 206.
@@ -262,7 +266,7 @@ vẫn trả 206.
 Cloudflare trả **524** nếu server không trả lời trong **125 giây** (tài liệu
 cập nhật 2026; bài cũ ghi 100 giây). Chỉ gói Enterprise nâng được, và với
 tunnel không có cách tắt proxy. Mỗi lần gọi text có timeout 90 giây, cộng retry
-và backoff tới 60 giây ([gemini.rs:36](src/infrastructure/llm/gemini.rs:36)),
+và backoff tới 60 giây ([gemini.rs:36](../../src/infrastructure/llm/gemini.rs#L36)),
 nên khi Google bận, một server function có thể vượt ngưỡng: giáo viên thấy lỗi,
 server vẫn chạy xong và vẫn tính tiền. Ghi âm không bị, vì đã là job + polling.
 
@@ -368,7 +372,7 @@ Chạy trên máy có service. Không gọi Gemini, trừ khi có `-Paid`.
 
 ### S3–S7
 
-- **S3** `docs/windows-service.md` (tiếng Anh): cài, nâng cấp, gỡ, đặt key, xem
+- **S3** `windows-service.md` (cài, nâng cấp, gỡ, đặt key, xem
   log, xử lý sự cố, và lý do của từng thiết lập.
 - **S4** Xoá service cũ, với quyền admin: `nssm remove VMQ-MVP confirm`. Trước
   đó xem `nssm dump VMQ-MVP` để biết thư mục dữ liệu và log cũ còn gì cần giữ.
@@ -376,8 +380,8 @@ Chạy trên máy có service. Không gọi Gemini, trừ khi có `-Paid`.
   và `audio\` (và `voices.json` nếu đã sửa) vào `ConfigDir\data\`. Job chỉ lưu
   tên file nên đổi thư mục không mất bản ghi.
 - **S6** Build (`packaging/build-windows.ps1`), chạy S1, rồi S2.
-- **S7** Ghi kết quả vào `docs/service-verification-v0.9.0.md`, cùng kiểu với
-  `docs/portable-verification-v0.8.0.md`.
+- **S7** Ghi kết quả vào `docs/service-verification-v<bản>.md`, cùng kiểu với
+  [`portable-verification-v0.11.1.md`](../portable-verification-v0.11.1.md).
 
 ---
 
@@ -445,7 +449,7 @@ Từ điện thoại dùng 4G (không chung mạng với máy chủ), trừ khi 
 ## G6 — Phát hành 0.9.0
 
 **Đã phát hành 2026-10-07** với phần sửa app (G1); xem CHANGELOG và
-`docs/portable-verification-v0.9.0.md`. Các bảng số về service, tunnel và tải
+[`portable-verification-v0.9.0.md`](../portable-verification-v0.9.0.md). Các bảng số về service, tunnel và tải
 WAV qua mạng (R2 ban đầu) chuyển sang bản có installer.
 
 - **R1 Tài liệu:**
@@ -453,9 +457,9 @@ WAV qua mạng (R2 ban đầu) chuyển sang bản có installer.
   - README: mục "Run as a Windows service" và "Publish with Cloudflare Tunnel".
   - CLAUDE.md và AGENTS.md: quy tắc "loopback bind" đổi thành "request từ chính
     máy này"; thêm `PUBLIC_PORT` và việc job bị bỏ dở thành failed lúc khởi động.
-  - `docs/architecture.md`: mục Deployment shape; ghi tiến độ mục 2 của lộ
+  - `architecture.md`: mục Deployment shape; ghi tiến độ mục 2 của lộ
     trình sản phẩm.
-  - `docs/portable.md`: câu về loopback.
+  - `portable.md`: câu về loopback.
 - **R2** CHANGELOG 0.9.0 (tiếng Việt) với bảng "Con số biết nói": thời gian
   khởi động sau Restart, thời gian dừng service, thời gian từng bước khi đi qua
   tunnel, tốc độ tải WAV.

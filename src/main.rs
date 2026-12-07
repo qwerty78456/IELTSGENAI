@@ -1,6 +1,6 @@
 //! Listening exam generator: one Dioxus fullstack binary.
 //!
-//! Layers (see `docs/architecture.md`):
+//! Layers (see `docs/en/architecture.md`):
 //! - `domain`         pure types and rules, shared by browser and server
 //! - `application`    the `#[server]` functions the UI calls (use cases)
 //! - `infrastructure` server-only adapters: Gemini, Claude (text), TTS, WAV, SQLite jobs

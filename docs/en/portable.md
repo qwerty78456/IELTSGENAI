@@ -1,5 +1,7 @@
 # Portable releases
 
+> 🌐 [Tiếng Việt](../vi/portable.md) · **English**
+
 The application remains a Dioxus 0.7 fullstack browser/server app. Packaging
 adds a small distribution launcher, not another application backend.
 
@@ -116,7 +118,7 @@ or not, OpenSSH sessions) is detected and never asks.
 
 ## Rebuilding
 
-Use Rust 1.92.0, wasm32-unknown-unknown, Dioxus CLI 0.7.9, and Python 3.
+Use Rust 1.92.0+, wasm32-unknown-unknown, Dioxus CLI 0.7.9, and Python 3.
 
 Windows (MSVC build tools installed):
 
@@ -201,17 +203,17 @@ installing Python, then runs the full smoke suite as an unprivileged user,
 including permission errors and missing browser helpers. Windows smoke tests
 do not alter system browser associations to force a browser-launch failure.
 
-See [the v0.11.1 Windows verification record](portable-verification-v0.11.1.md),
-[the v0.11.0 verification record](portable-verification-v0.11.0.md),
-[the v0.10.0 verification record](portable-verification-v0.10.0.md),
-[the v0.9.1 Windows verification record](portable-verification-v0.9.1.md),
-[the v0.9.0 verification record](portable-verification-v0.9.0.md), [the
-v0.8.2 record](portable-verification-v0.8.2.md), [the
-v0.8.1 record](portable-verification-v0.8.1.md), [the
-v0.8.0 record](portable-verification-v0.8.0.md), [the
-v0.7.1 record](portable-verification-v0.7.1.md), [the
-v0.7.0 record](portable-verification-v0.7.0.md) and
-[the v0.5.0 record](portable-verification-v0.5.0.md) (with the full platform
+See [the v0.11.1 Windows verification record](../portable-verification-v0.11.1.md),
+[the v0.11.0 verification record](../portable-verification-v0.11.0.md),
+[the v0.10.0 verification record](../portable-verification-v0.10.0.md),
+[the v0.9.1 Windows verification record](../portable-verification-v0.9.1.md),
+[the v0.9.0 verification record](../portable-verification-v0.9.0.md), [the
+v0.8.2 record](../portable-verification-v0.8.2.md), [the
+v0.8.1 record](../portable-verification-v0.8.1.md), [the
+v0.8.0 record](../portable-verification-v0.8.0.md), [the
+v0.7.1 record](../portable-verification-v0.7.1.md), [the
+v0.7.0 record](../portable-verification-v0.7.0.md) and
+[the v0.5.0 record](../portable-verification-v0.5.0.md) (with the full platform
 limitations) for measured results. Build scripts pin tools and lockfiles, but
 do not promise byte-for-byte identical binaries (upstream OS packages, build
 timestamps and paths can vary).

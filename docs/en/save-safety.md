@@ -1,5 +1,7 @@
 # Saved-exam data safety
 
+> 🌐 [Tiếng Việt](../vi/save-safety.md) · **English**
+
 Saved exams use optimistic concurrency and session-local drafts. The shared layout owns the save queue (and the One part page's state), so switching between exams or between One part and Whole exam does not discard pending work. Unsaved drafts are held in memory only. Closing or reloading the tab loses drafts that have not reached the server; the browser's leave-page warning is advisory.
 
 ## Save protocol
@@ -18,7 +20,7 @@ The draft of an exam that is not open can be discarded from the session panel af
 
 Saves, deletes and recording cleanup use short `BEGIN IMMEDIATE` transactions. A save pins an existing job or detaches a missing reference and returns a warning while still saving the exam text. Job deletion returns file paths only after commit; failed file removal is logged and never restores deleted database references. A missing WAV does not become a zero-duration playable track.
 
-Only terminal jobs with `finished_at_secs` can expire. Completion, failure and the startup interrupted-job sweep set the terminal timestamp once. Late progress or terminal callbacks cannot restart a finished job or extend its retention. Cleanup atomically removes at most 100 expired, unreferenced jobs per pass using `DELETE ... RETURNING`; active or shared recordings survive. `AUDIO_RETENTION_HOURS=0` continues to disable retention cleanup.
+Only terminal jobs with `finished_at_secs` can expire. Completion, failure and the startup interrupted-job sweep set the terminal timestamp once. Late progress or terminal callbacks cannot restart a finished job or extend its retention. Cleanup atomically removes at most 100 expired, unreferenced jobs per pass using `DELETE ... RETURNING`; active or shared recordings survive. `AUDIO_RETENTION_HOURS=0` disables purging of unreferenced recordings (while the background cleanup loop still cleans `SPEECH_CACHE_HOURS` and 30-day voice samples).
 
 ## Upgrade and rollback
 
@@ -49,4 +51,4 @@ Set `PLAYWRIGHT_MODULE` to an existing Playwright module directory if it is not 
 - Portable Windows build and `packaging/smoke.py`: passed. The pre-existing no-key startup scenario was skipped because a key is present in the Windows registry environment; the test does not clear that configuration.
 - `packaging/save-safety.cjs`: all nine groups passed against the final release bundle in a separate headless Brave/Chromium session. This includes two-tab conflicts, confirmed overwrite against a newer revision, background saves, lost acknowledgements, offline retries, stale opens, cancelled opens, remote deletion/save-as-new, edits during deletion, retained unarmed drafts and the leave-page warning. No browser runtime errors occurred.
 - Strict Clippy remains blocked by eight pre-existing warnings: duplicate server cfg, enum variant prefixes, a collapsible validation condition, WAV modulo, the job-row tuple type, Gemini boolean expression, needless TTS `Ok(...?)` and a test-only `vec!`. No new warning was introduced; the old exam-row tuple warning disappeared with this change.
-- Verification used temporary data directories. No production database was opened or migrated, and nothing was published.
+- In `v0.11.1` (see [portable verification](../portable-verification-v0.11.1.md)), `packaging/save-safety.cjs` expanded to **12 of 12 groups** passing against the release bundle (adding Group 11 for non-destructive failed regeneration and Group 12 for script-based stale recording warnings), alongside **375** passing server-feature unit tests.

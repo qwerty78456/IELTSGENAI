@@ -1,5 +1,7 @@
 # Domain Model
 
+> 🌐 [Tiếng Việt](../vi/domain_model.md) · **English**
+
 Types of the **Listening Assessment Generation** context, as implemented in
 `src/domain/`. Every type is plain data with `serde` derives; rules live in
 `validation.rs` and in the `validate()` methods of the commands.
@@ -128,8 +130,12 @@ them whenever the page renders:
 
 Empty line-ups (scripts and recordings from before 0.8) compare as unchanged,
 so opening an old exam, or assigning voices once the catalogue is loaded,
-marks nothing. A regenerated script still flags the exam recording
-(`SavedExam.recording_stale`), as before.
+marks nothing. A regenerated script updates `ExamPart::recorded_lines` comparisons:
+`ExamPart::script_recording_stale()` checks whether the current `passage` lines
+differ from `recorded_lines` when `recorded_lines` is non-empty, and
+`ExamState::audio_script_stale()` derives exam-wide script staleness whenever
+all parts hold `recorded_lines`, falling back to `SavedExam.recording_stale` for
+legacy saved exams.
 
 ## Content
 
@@ -138,11 +144,13 @@ marks nothing. A regenerated script still flags the exam recording
 Vec<SpeakerConfig>` (the line-up the script was written for; `#[serde(default)]`,
 empty before 0.8). `generate_passage` returns `parse(..).for_speakers(&request.speakers)`;
 `speakers_changed(&current) -> SpeakerChange` compares with it (all false when
-empty). `Passage::parse` reads "Speaker A: ..." text, tolerating model output
-(a line without a known label joins the previous turn). `Passage::parse_edited`
-reads the teacher's edited script and is stricter: a line that starts like a
-speaker label the part does not have ("speaker b:", "Speaker C:" in a dialogue
-of two) or a label without its colon is an error naming the line. `Line.text` keeps any
+empty). `Passage::parse` reads `"Speaker A: ..."` text: unknown speaker-like
+labels (e.g. `"Speaker C:"` in a two-speaker part) and lines missing a colon
+(`"Speaker B Yes."`) fail loudly with the 1-based line number instead of
+merging into the previous turn; ASCII case is normalized for known labels
+(`"speaker b:"` -> `"Speaker B"`), while valid text continuations (`"Time: ten
+sharp."`) still join the active turn. `Passage::parse_edited` enforces the
+same label/colon checks and additionally requires exact label casing. `Line.text` keeps any
 speech markup (below); `Line::display_text()` and `Line::speech_text(backchannels)`
 are its two readings. The text views:
 
@@ -170,7 +178,7 @@ one grammar for that markup:
   recognise markup. `speech_tag(name)` gives the documented form (lower case,
   "laughs" read as "laugh").
 - `EXAM_SPEECH_TAGS` — `sigh`, `cough`, `laugh`, `chuckle`: the only tags an
-  expressive script asks for (measured, `docs/voices.md` gate G3).
+  expressive script asks for (measured, `voices.md` gate G3).
   `READ_ALOUD_TAGS` — `long pause`, `whispers`, `whispering`: heard read aloud,
   never sent.
 - The scanner: `<x>` is a tag when x is 1-32 letters, spaces, hyphens or
@@ -220,15 +228,19 @@ Tagged JSON `{ "kind": ..., "value": ... }`:
 ### `Exam`
 `id: Uuid`, `format`, `title`, `theme`, `parts: Vec<ExamPart>`.
 `answer_key()` flattens every item in number order; `is_complete()` when every
-part has a passage and every `TaskSpec` has a `Task`.
+part has a passage and every `TaskSpec` has a `Task` (structural completeness
+only; validation errors or missing audio do not change it).
 
 ### `ExamPart`
 `spec`, `speakers`, `passage: Option<Passage>`, `tasks: Vec<Task>`,
 `audio: Option<AudioTrack>`, `recorded_for: Vec<SpeakerConfig>` (the line-up,
 voices included, the part was last recorded with: what `start_exam_audio`
-sent back; `#[serde(default)]`, empty before 0.8). `recording_stale()` is
-`speaker_change(&recorded_for, &speakers).recording`; whether a recording
-exists is the caller's to check.
+sent back; `#[serde(default)]`, empty before 0.8), `recorded_lines: Vec<Line>`
+(`#[serde(default, skip_serializing_if = "Vec::is_empty")]`, the spoken lines
+used when generating the recording). `recording_stale()` is
+`speaker_change(&recorded_for, &speakers).recording`, and
+`script_recording_stale()` checks whether edited/regenerated lines diverge from
+`recorded_lines`; whether a recording exists is the caller's to check.
 
 ## Audio
 
@@ -340,10 +352,18 @@ is now …; rewrite the script or keep it"); a new voice alone gives none. It
 also adds a Warning per `markup_problems` entry, prefixed with the turn
 ("Speaker B (turn 4): <smirk> is not a speech tag; it is left out of the
 recording"); a gap (`___`, `[FILL ...]`) stays an Error. The grounding rule:
-text keys and evidence must occur in the normalised passage text, where
-`normalize` drops speech markup first, so a quote matches with or without a
-`<sigh>` in it. `validate_passage` also reports an oversized script
-(`size_problem`) as an Error.
+text keys and `evidence` must occur in the normalised passage text with
+whitespace/string-end token boundaries (`occurs_in_normalized` rejects
+partial-word or partial-number matches such as `"art"` inside `"department"` or
+`"5"` inside `"15"`), where `normalize` drops speech markup first so a quote
+matches with or without a `<sigh>` in it. For `Answer::Text`, every variant is
+checked: an ungrounded canonical key (`variants[0]`) is an `Error`, while an
+ungrounded alternative variant (`variants[1..]`) is a `Warning`; integer
+equivalence (`parse_cardinal_value`, e.g. `"100"` ↔ `"one hundred"`, `"2,500"`
+↔ `"2500"`) is accepted. For MCQ, T/F/NG, Matching, and WhoMentioned items,
+validation checks structural invariants, option letters, and verbatim `evidence`
+presence rather than semantic entailment. `validate_passage` also reports an
+oversized script (`size_problem`) as an Error.
 
 `validate_task` checks each text key against its `WordLimit`. Words are split
 on whitespace, so a hyphenated word ("check-in") is one word. With "AND/OR A

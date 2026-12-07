@@ -3,7 +3,7 @@
 //! Pure types and rules only: no I/O, no framework types, no `#[server]`.
 //! Everything here compiles identically for the browser (wasm32) and the
 //! server, so the UI can validate and render the same objects the server
-//! produces. See `docs/architecture.md` and `docs/domain_model.md`.
+//! produces. See `docs/en/architecture.md` and `docs/en/domain_model.md`.
 #![allow(dead_code)]
 
 pub mod audio;

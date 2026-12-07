@@ -2,7 +2,7 @@
 
 ## Project Structure & Module Organization
 
-This is one Rust 2024/Dioxus 0.7 crate (`vmq_mvp`). `src/main.rs` wires the app. `src/domain/` holds exam types and validation; `src/application/` exposes server use cases; `src/infrastructure/` contains the Gemini client (Interactions and Voices API: text and speech), the Claude client (Anthropic Messages API: text only) with `TextClient` in front of both for text, the price table, prompts, the voice catalogue (built-in pools in `tts/default_voices.json`), voice samples and designed voices, TTS chunking and the speech cache, audio, jobs, saved exams, the usage ledger, and configuration. `src/export/` renders Markdown and DOCX, while `src/ui/` contains views and components. CSS and images live in `assets/`; architecture, domain terminology and the voice measurements (`docs/voices.md`) live in `docs/`; `tools/voice_lab.py` probes and auditions voices against the paid API. Tests are inline with the Rust modules they cover, rather than in a separate `tests/` directory.
+This is one Rust 2024/Dioxus 0.7 crate (`vmq_mvp`). `src/main.rs` wires the app. `src/domain/` holds exam types and validation; `src/application/` exposes server use cases; `src/infrastructure/` contains the Gemini client (Interactions and Voices API: text and speech), the Claude client (Anthropic Messages API: text only) with `TextClient` in front of both for text, the price table, prompts, the voice catalogue (built-in pools in `tts/default_voices.json`), voice samples and designed voices, TTS chunking and the speech cache, audio, jobs, saved exams, the usage ledger, and configuration. `src/export/` renders Markdown and DOCX, while `src/ui/` contains views and components. CSS and images live in `assets/`; architecture, domain terminology and the voice measurements (`docs/en/voices.md`) live in `docs/`; `tools/voice_lab.py` probes and auditions voices against the paid API. Tests are inline with the Rust modules they cover, rather than in a separate `tests/` directory.
 
 ## Build, Test, and Development Commands
 
@@ -12,11 +12,11 @@ Use Rust 1.89+ (the code uses let-chains and `File::try_lock`; releases are buil
 - `dx build --release` builds the server and browser assets under `target/dx/vmq_mvp/release/web/`.
 - `cargo check` checks the default browser feature; `cargo check --features server --no-default-features` checks the server feature.
 - `cargo test --features server --no-default-features` runs the full unit-test suite, including server-only modules; plain `cargo test` runs the tests that need no server. The ignored `live_probe` test calls the paid API (`-- --ignored live_probe`); the ignored `claude_paid_probe` and `text_provider_compare_probe` are paid too, and their names keep them out of that filter.
-- `pwsh -NoProfile -File packaging/build-windows.ps1` then `python packaging/smoke.py dist/listening-exam-generator-<version>-windows-x64.exe` builds and tests the portable Windows EXE (see `docs/portable.md`).
+- `pwsh -NoProfile -File packaging/build-windows.ps1` then `python packaging/smoke.py dist/listening-exam-generator-<version>-windows-x64.exe` builds and tests the portable Windows EXE (see `docs/en/portable.md`).
 
 ## Coding Style & Naming Conventions
 
-Follow rustfmt defaults: four-space indentation, `snake_case` modules/functions/tests, and `PascalCase` types and components. Run `cargo fmt` before submitting; there is no repository-specific rustfmt or Clippy configuration. Keep `domain` and `export` independent of UI and server libraries. Put `#[server]` functions in `application`, server-only integrations in `infrastructure`, and UI calls through `application`. Use the names defined in `docs/domain_model.md` and `docs/ubiquitous_language.md`; consult `docs/architecture.md` for layer boundaries.
+Follow rustfmt defaults: four-space indentation, `snake_case` modules/functions/tests, and `PascalCase` types and components. Run `cargo fmt` before submitting; there is no repository-specific rustfmt or Clippy configuration. Keep `domain` and `export` independent of UI and server libraries. Put `#[server]` functions in `application`, server-only integrations in `infrastructure`, and UI calls through `application`. Use the names defined in `docs/en/domain_model.md` and `docs/en/ubiquitous_language.md`; consult `docs/en/architecture.md` for layer boundaries.
 
 ## Testing Guidelines
 

@@ -3,6 +3,24 @@
 Mọi thay đổi đáng kể của dự án được ghi ở đây. Định dạng theo tinh thần
 [Keep a Changelog](https://keepachangelog.com/vi/1.1.0/), phiên bản theo SemVer.
 
+## [Unreleased]
+
+### English
+
+#### Changed
+
+- **Bilingual documentation overhaul & GitHub README.** Reorganized all nine living documentation files into parallel Vietnamese (`docs/vi/`) and English (`docs/en/`) directories (`architecture.md`, `domain_model.md`, `ubiquitous_language.md`, `project_scope.md`, `portable.md`, `save-safety.md`, `voices.md`, `roadmap.md`, `mvp-audit-2026-10-20.md`) with 1-to-1 parity and language switchers, while keeping historical `docs/portable-verification-v*.md` records under `docs/`.
+- **Unified `README.md`.** Rewrote `README.md` with Vietnamese first and English second, featuring a Mermaid architecture diagram, `v0.11.1` Closed-Alpha highlights, Quick Start guides, environment & `ingress` access matrix, cost estimates, known limitations, and complete doc index.
+- **Accuracy & reference sync (`v0.11.1`).** Aligned docs with `v0.11.1` behavior (`F1`–`F6` fixes, `ExamPart::recorded_lines`, token-boundary & numeric-equivalence grounding, strict `Passage::parse`, single-flight TTS cache + late-chunk usage flush, `AUDIO_RETENTION_HOURS=0` cleanup loop behavior, `DebugInfoBox` + navbar version badge, and `.github/workflows/ci.yml`), and updated doc path links in `AGENTS.md`, `CLAUDE.md`, `src/main.rs`, `src/domain/mod.rs`, `src/domain/speech.rs`, `src/infrastructure/prompts/passage.rs`, and `src/infrastructure/tts/synthesize.rs`.
+
+### Tiếng Việt
+
+#### Thay đổi
+
+- **Tái cấu trúc bộ tài liệu song ngữ & `README.md` cho GitHub.** Tổ chức lại toàn bộ 9 tài liệu sống thành hai thư mục song song `docs/vi/` (Tiếng Việt) và `docs/en/` (English) với đầy đủ đối xứng 1-1 và thanh chuyển ngôn ngữ (`architecture.md`, `domain_model.md`, `ubiquitous_language.md`, `project_scope.md`, `portable.md`, `save-safety.md`, `voices.md`, `roadmap.md`, `mvp-audit-2026-10-20.md`), đồng thời giữ các biên bản lịch sử `docs/portable-verification-v*.md` tại `docs/`.
+- **Gộp nhất `README.md` (Tiếng Việt trước, English sau).** Viết lại `README.md` cho người đọc trên GitHub nắm trọn cốt lõi dự án: sơ đồ kiến trúc Mermaid, điểm mới `v0.11.1` (Closed Alpha), hướng dẫn Bắt đầu nhanh, bảng biến môi trường & phân quyền `ingress`, chi phí tham khảo, giới hạn Alpha đã biết và mục lục tài liệu đầy đủ.
+- **Đồng bộ mô tả kỹ thuật theo thực trạng `v0.11.1`.** Cập nhật chính xác hành vi sau các bản vá `F1`–`F6` (`ExamPart::recorded_lines`, grounding theo ranh giới token & số học, `Passage::parse` chặt chẽ, cache TTS single-flight + `flush_late_usage`, hành vi dọn nền khi `AUDIO_RETENTION_HOURS=0`, hộp `DebugInfoBox` + nhãn phiên bản và GitHub Actions CI), cùng các đường dẫn tham chiếu trong `AGENTS.md`, `CLAUDE.md`, `src/main.rs`, `src/domain/mod.rs`, `src/domain/speech.rs`, `src/infrastructure/prompts/passage.rs` và `src/infrastructure/tts/synthesize.rs`.
+
 ## [0.11.1] – 2026-12-07 — 🛡️ "Không mất đề khi tạo lại lỗi, kiểm đáp án chặt hơn." · "Failed retries keep your draft, stricter answer checks."
 
 Bản vá ổn định chuẩn bị cho **closed alpha**: sửa toàn bộ 3 lỗi P1 và 3 lỗi P2 từ đợt kiểm định `0.11.0`. **Tạo lại kịch bản, câu hỏi hay bản thu bị lỗi hoặc hủy không còn xóa mất bài đã lưu; cảnh báo bản thu cũ theo sát đúng nội dung kịch bản đã thu; bộ kiểm định đáp án văn bản khớp theo ranh giới từ/số và kiểm từng biến thể; parser kịch bản chặn nhãn người nói lạ; và bộ nhớ đệm giọng nói gộp request trùng kèm ghi sổ đầy đủ chi phí các chunk hoàn tất muộn.** Bản này cũng thêm nhãn phiên bản + hộp `Debug info` sao chép nhanh trên giao diện và CI miễn phí trên GitHub Actions.

@@ -1,5 +1,7 @@
 # Architecture
 
+> 🌐 [Tiếng Việt](../vi/architecture.md) · **English**
+
 One Rust binary (Dioxus 0.7 fullstack) that turns a **topic** into a
 complete **listening exam part**: script, questions, key, transcript and
 audio, for any exam **format** the domain describes. Two formats ship:
@@ -67,7 +69,8 @@ src/
     usage.rs              Usage (tokens + µUSD), UsageStep (+ Voices, Naming; always_listed), ExamUsage (per step, budget)
     provider.rs           TextProvider { Gemini, Anthropic }: who writes the text; key (TEXT_PROVIDER value, serde
                           name), label, company, key_env, key_name, resolve(choice, default) (never the other one)
-    exam.rs               Exam aggregate: parts, answer key, completeness; ExamPart.recorded_for (stale recordings)
+    exam.rs               Exam aggregate: parts, answer key, completeness; ExamPart.recorded_for and
+                          recorded_lines (script_recording_stale for stale recordings)
     audio.rs              AudioTrack, AudioProgram (tones, pauses, replays derived from the format)
     validation.rs         invariants -> Vec<ValidationIssue>; grounding of keys in the passage; validate_exam (structural completeness)
     commands.rs           PassageRequest (+ expressive), TaskRequest, AudioRequest (+ fresh), ExamAudioRequest
@@ -158,7 +161,7 @@ src/
                           a 0.7 file renamed or ignored); synthesize.rs (plan_passage: one voice table, chunks of
                           <= 200 words and <= 2 voices, designed voices alone; speaker_style, synthesize_passage,
                           synthesize_announcement);
-                          cache.rs (speech reuse under DATA_DIR/audio/cache); samples.rs (voice samples under
+                          cache.rs (single-flight per-path IN_FLIGHT lock + speech reuse under DATA_DIR/audio/cache); samples.rs (voice samples under
                           DATA_DIR/audio/voices); designed.rs (design_voice, designed_voices cached 60 s,
                           find_voice, delete_designed_voice; `designed_voices` table of the voices made here); Announcer
     audio/wav.rs          Pcm16: silence, tone, append, WAV encode/decode (no crate)
@@ -180,18 +183,18 @@ src/
                           "Your answers"
   export/naming.rs        download names: LocalStamp, slug_words (Vietnamese folded to ASCII), test_type, summary_slug,
                           fallback_summary, file_stem, file_name
-  ui/                     components (audio player, exam library, issue list, key setup: KeySetup, KeyBox and
+  ui/                     components (audio player, debug diagnostics: DebugInfoBox, exam library, issue list, key setup: KeySetup, KeyBox and
                           KeyStatusCtx, loading popup, speaker modal: SpeakerCards + SpeakerEditModal, text provider:
                           TextProviderPicker with the KeyBox it may show beside the choice, voices:
                           VoiceCatalogueCtx, VoicePicker and the dialog's DesignedVoicesPanel, auto download:
                           AutoDownloadToggle, script editor: ScriptEdit (the passage it started from and
                           the typed text, kept in the page state) and ScriptEditor, task editor: TaskDraft
                           and TaskEditModal, the fields a TaskKind prints), views (home, exam, navbar:
-                          provides both pages' states,
+                          shows the package version and provides both pages' states,
                           Signal<HomeState> and Signal<ExamState>, the Signal<SaveQueue>, VoiceCatalogueCtx
                           (the voice catalogue, loaded once) and KeyStatusCtx; highlights the link of the
                           page shown, which Dioxus marks aria-current="page")
-    save_queue.rs         SaveQueue: the session's exam drafts and their save state (see docs/save-safety.md);
+    save_queue.rs         SaveQueue: the session's exam drafts and their save state (see save-safety.md);
                           discard drops a draft unless it is being sent or deleted
     jobs.rs               wait_for_job: polls audio_job_status with a per-kind cadence and deadline
     clock.rs              local-time formatting and now_stamp (js-sys Date in the browser, UTC fallback on the server)
@@ -318,8 +321,9 @@ without it a token in digits is refused); letter keys must exist among the
 options; multiple selection must have exactly the required distinct letters;
 summary and note tasks need their text with each gap once; numbering must
 match the spec. Anything a task carries that the paper does not print gets a
-warning (`docs/domain_model.md`, Validation). Failures are returned as **issues** beside the draft, never hidden.
-The teacher edits; nothing is "final" until they say so. Both pages edit a
+warning (`domain_model.md`, Validation). Failures are returned as **issues** beside the draft, never hidden.
+Note that for MCQ, T/F/NG, Matching, and WhoMentioned items, validation checks structural invariants, option letters, and verbatim `evidence` presence rather than semantic entailment.
+The teacher edits; nothing is "final" until they say so. Failed or cancelled script/task/recording runs preserve the existing passage, tasks, and audio without overwriting them or auto-saving empty drafts. Both pages edit a
 part's script ("Edit script": `Passage::parse_edited` refuses a speaker label
 the part does not have, and the text is applied only to the script it started
 from) and each question block ("Edit Q.."), then show the issues of the edited
@@ -446,7 +450,7 @@ text requests are described with its speech requests in the next section.
 * **The accent belongs to the voice.** Google's 30 classic voices (`Zephyr`,
   `Puck`, `despina`, ...) are all General American; up to 0.7 gender and
   accent picked one of them, so the accent never reached the model and every
-  "British" speaker sounded American (`docs/voices.md`). Speakers are read by
+  "British" speaker sounded American (`voices.md`). Speakers are read by
   regional voices of Google's Extended Voice Library (`en-gb-advisor-1`,
   `en-au-tutor-3`, `en-ie-concierge-5`, `en-in-tutor-2`, ...); a classic voice
   may only sit in the American pool. Accent, gender, age or a name never go in
@@ -671,7 +675,8 @@ the current `DATA_DIR/audio` (`JobRecord::output_file`, which also accepts
 the absolute paths rows written before 0.6.0 hold), so a portable folder
 that moves keeps its recordings. Jobs that no saved exam refers to are
 purged hourly from boot once older than `AUDIO_RETENTION_HOURS` (default
-24; `0` never purges and the task is not even spawned). A job named by a
+24; `0` disables purging of unreferenced recordings, while the hourly cleanup
+task still runs for `SPEECH_CACHE_HOURS` and 30-day voice samples). A job named by a
 saved exam's `recording_job` is skipped by the purge and deleted, with its
 WAV, when the exam is deleted and no other exam refers to it.
 
@@ -680,7 +685,9 @@ WAV, when the exam is deleted and no other exam refers to it.
 The whole-exam page keeps its draft on the server so the teacher can close
 the tab and come back. `application/exams.rs` defines `SavedExam` (the
 `Exam`, the topic typed for each part, the recording job id and the stale
-flag for a script regenerated since the recording; speaker changes are not
+flag for a script regenerated since the recording — derived from each part's
+`recorded_lines` when present (`ExamState::audio_script_stale`), falling back to
+`SavedExam.recording_stale` for older exams; speaker changes are not
 flagged but derived from each part's `recorded_for` and each script's
 `written_for`; and the text provider chosen for the exam, `text_provider`,
 left out of the JSON when there is no choice, so such an exam is saved
@@ -703,9 +710,22 @@ that is already open changes nothing but still cancels an older request to
 open another. Deleting the open exam starts a fresh one, or the next
 auto-save would bring the row back. Saving has no rate limit. Saves carry
 the revision they read, so two tabs editing the same exam get a conflict
-rather than overwriting each other; `docs/save-safety.md` describes
+rather than overwriting each other; `save-safety.md` describes
 conflicts, deletion tombstones and discarding a draft from the session panel
 (`SaveStatusPanel`).
+
+Notice also that while `ExamFormat` is serializable data in `SavedExam`,
+generation requests (`PassageRequest`, `TaskRequest`, `ExamAudioRequest`) and
+`jobs/worker.rs` currently resolve `FormatId` (`IeltsListening` / `HsgNational`)
+to the built-in format presets.
+
+When a synthesis job fails or times out, any TTS chunk still in flight flushes
+its spend once via `GeminiClient::take_usage_and_seal` / `flush_late_usage`
+without double-counting. On the UI, `#navbar` displays the crate version
+(`v0.11.1`) and both pages include a collapsible `DebugInfoBox` that copies safe
+non-secret context for alpha bug reports. `.github/workflows/ci.yml` runs
+`cargo fmt --check`, three `cargo check --locked` targets (`default`, `server`,
+`wasm32`), and both free `cargo test --locked` suites on every push and PR.
 
 ## Deployment shape
 
@@ -719,7 +739,7 @@ recordings no saved exam refers to are kept. The same server also ships as
 a portable Windows EXE and Linux AppImage (`--portable`: `.env`,
 `voices.json` and `data/` beside the package, browser opened after startup;
 saved exams and their recordings travel with the folder); see
-`docs/portable.md`. The container reads its settings from `.env`
+`portable.md`. The container reads its settings from `.env`
 (`env_file`), not from the host's environment, so `ANTHROPIC_API_KEY` and
 `TEXT_PROVIDER` belong there too. Put a reverse proxy with TLS and **some
 authentication** in front before exposing it: the app has rate limits but
@@ -877,7 +897,7 @@ after the binds, replaced in one step; the lock file itself stays empty.
    catalogue's word (all Canadian and South African voices, one Australian
    male, two New Zealand female, one Irish voice per gender; the audition
    sheet is under `TESTING_DUMP/voice-lab/`, not in git), then
-   `default_voices.json` updated from it (`docs/voices.md`).
+   `default_voices.json` updated from it (`voices.md`).
 6. Voice Replication (a voice made from a recording of a real person): left
    out of 0.8 by decision; Voice Design covers voices described in words.
 7. Claude text, after the paid probes have measured it: structured outputs

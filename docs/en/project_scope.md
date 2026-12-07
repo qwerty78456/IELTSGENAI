@@ -1,5 +1,7 @@
 # Project Scope
 
+> 🌐 [Tiếng Việt](../vi/project_scope.md) · **English**
+
 ## Purpose
 
 Give a teacher who prepares students for listening exams a tool that
@@ -10,7 +12,8 @@ and edits; the tool never claims to produce an official exam.
 ## In scope
 
 - Formats as data: IELTS Listening and HSG Quốc gia (Listening) ship;
-  teacher-defined formats are the same type.
+  the `ExamFormat` domain type supports custom definitions, though current
+  generation requests resolve `FormatId` to those two built-in presets.
 - Script generation shaped by the part (conversation, interview, monologue,
   excerpt) and by the tasks that will follow.
 - Question generation per task kind with a validator that grounds every key

@@ -6,7 +6,7 @@ use crate::domain::{
 /// passage contains enough concrete, distinct material, and that every
 /// speaker's names, pronouns, words and spelling fit their gender and
 /// accent. An `expressive` script may carry a few of the `EXAM_SPEECH_TAGS`
-/// (`docs/voices.md`, gate G3); a plain one carries none. Emotion otherwise
+/// (`docs/en/voices.md`, gate G3); a plain one carries none. Emotion otherwise
 /// comes from wording and punctuation: a per-line delivery style moves the
 /// voice (gate G5), so there is none.
 pub fn passage_prompt(
@@ -114,7 +114,7 @@ pub fn passage_prompt(
 }
 
 /// The DELIVERY block of an expressive script: the allowed tags, where they
-/// go and how sparingly (`docs/voices.md`, gate G3).
+/// go and how sparingly (`docs/en/voices.md`, gate G3).
 fn delivery_block(example_label: &str) -> String {
     let tags: Vec<String> = EXAM_SPEECH_TAGS.iter().map(|t| format!("<{t}>")).collect();
     format!(

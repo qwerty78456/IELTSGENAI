@@ -63,7 +63,7 @@ pub const SPEECH_TAGS: &[&str] = &[
     "long pause",
 ];
 
-/// The tags a script may ask for (`docs/voices.md`, gate G3): performed and
+/// The tags a script may ask for (`docs/en/voices.md`, gate G3): performed and
 /// never read aloud in the 2026-10-05 probes, when placed mid-sentence. Add
 /// one only after measuring it with `tools/voice_lab.py`.
 pub const EXAM_SPEECH_TAGS: [&str; 4] = ["sigh", "cough", "laugh", "chuckle"];

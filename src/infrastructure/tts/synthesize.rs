@@ -52,7 +52,7 @@ const PARALLEL_CHUNKS: usize = 2;
 /// style; the text itself is read verbatim, so they never go there.
 pub const EXAM_PACE: &str = "clear, at a steady exam pace";
 const ANNOUNCEMENT_STYLE: &str = "slow and clear, like an exam announcer";
-/// Decision gate G1/G2 (`docs/voices.md`): true makes every voice read one
+/// Decision gate G1/G2 (`docs/en/voices.md`): true makes every voice read one
 /// speaker per request, as designed voices always do.
 pub const PER_TURN_ALL: bool = false;
 /// Decision gate G5: true gives each turn its speaker's role style; false

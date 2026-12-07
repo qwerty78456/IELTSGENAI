@@ -11,8 +11,8 @@ or Anthropic Claude (`TextProvider`: `TEXT_PROVIDER` is the server's default, an
 may choose another for a run); speech, voice samples and Voice Design always come from Gemini.
 Everything generated is a draft with validator issues; the teacher decides.
 
-`docs/architecture.md` is the source of truth for layers, module map, pipeline and roadmap.
-`docs/domain_model.md` and `docs/ubiquitous_language.md` define the types and words; use
+`docs/en/architecture.md` is the source of truth for layers, module map, pipeline and roadmap.
+`docs/en/domain_model.md` and `docs/en/ubiquitous_language.md` define the types and words; use
 those names (ExamFormat, PartSpec, TaskSpec, TaskKind, Passage, Line, Task, Item, Answer,
 Exam, AudioProgram, ValidationIssue, Draft, TextProvider). Retired names never come back:
 ListeningSection, Section1–4, GenerationRequest, ListeningScript, GenerationResult.
@@ -35,7 +35,7 @@ the browser. Recordings always need the Gemini key.
 dx serve                                              # dev server, http://localhost:8080, hot reload
 dx build --release                                    # server binary + public/ under target/dx/vmq_mvp/release/web/
 docker compose up -d --build                          # containerised run on 127.0.0.1:8080
-pwsh -NoProfile -File packaging/build-windows.ps1      # portable EXE in dist/ (needs Rust 1.92.0, dx 0.7.9)
+pwsh -NoProfile -File packaging/build-windows.ps1      # portable EXE in dist/ (needs Rust 1.92.0+, dx 0.7.9)
 python packaging/smoke.py dist/listening-exam-generator-<version>-windows-x64.exe   # test the real EXE
 ```
 
@@ -116,7 +116,7 @@ Dependency direction: `ui → application → {domain, infrastructure}`, `infras
   `summarize_topics` (`NameRequest.provider`); both pages keep it across a format switch, and the
   exam page saves it (`SavedExam.text_provider`, left out of the body when `None`, so an exam
   without a choice saves exactly as 0.9 did) and calls `note_edit` on a change. `Navbar` also
-  provides the session's `SaveQueue` signal (`ui/save_queue.rs`, see `docs/save-safety.md`),
+  provides the session's `SaveQueue` signal (`ui/save_queue.rs`, see `docs/en/save-safety.md`),
   shown on both pages by `SaveStatusPanel` (on the exam page it lists the open exam only when
   its save needs the teacher; "Discard draft", after a confirmation, only for a draft that is
   not the open exam, and `SaveQueue::discard` refuses one being sent or deleted), and two more
@@ -143,10 +143,10 @@ Dependency direction: `ui → application → {domain, infrastructure}`, `infras
   and the questions and calls `new_draft()` (the exam page then `note_edit`). On the exam page
   every speaker edit goes through `set_part_speakers` (reassign, revalidate, `note_edit`).
   Out-of-date scripts and recordings are derived (`Passage::written_for`,
-  `ExamPart::recorded_for`, `HomeState.recorded_for` and `HomeState.recorded_lines`), never
-  flagged on edit, so opening an old exam or assigning voices marks nothing; the one flag is the
-  exam recording's `AudioWork.stale`, set when a part's script is regenerated or edited while a
-  recording exists. Both views only display
+  `ExamPart::recorded_for`, `ExamPart::recorded_lines`, `HomeState.recorded_for` and `HomeState.recorded_lines`), never
+  flagged on edit, so opening an old exam or assigning voices marks nothing; `ExamState::audio_script_stale()`
+  compares current lines with `recorded_lines` (falling back to `AudioWork.stale` / `SavedExam.recording_stale`
+  for legacy exams without `recorded_lines`). Both views only display
   issues; rule checks belong to the domain. Browser-side orchestration
   (script first, then questions and recording side by side, `futures_util::future::join`) lives
   in the views and chains the application's server functions; a `run` counter drops late results
@@ -189,14 +189,14 @@ Dependency direction: `ui → application → {domain, infrastructure}`, `infras
 - Adding a speech tag: measure it first with `tools/voice_lab.py probe --only E3` (put it in the
   E3 sentences, mid-sentence, several takes; read the ear's `spoken_markup` and listen). Add it
   to `EXAM_SPEECH_TAGS` only if it is performed and never read aloud; a tag read aloud even once
-  goes in `READ_ALOUD_TAGS`. Record the result under G3 in `docs/voices.md`. `SPEECH_TAGS`
+  goes in `READ_ALOUD_TAGS`. Record the result under G3 in `docs/en/voices.md`. `SPEECH_TAGS`
   follows Google's documentation only.
 - Adding an accent: one `Accent` variant appended to the enum and `Accent::ALL` (never remove or
   rename a variant: saved exams name them), its `label`, `key` and `language_code`, then the
   compiler's exhaustive matches (`minimum_pool` in `tts/voices.rs`, `spelling` in
   `prompts/passage.rs`), a `CELLS` entry in `tools/voice_lab.py`, a pool in
   `tts/default_voices.json` chosen with `voice_lab.py audition` that meets `minimum_pool`
-  (`builtin_pools_meet_minimums` checks it) and a row in `docs/voices.md`.
+  (`builtin_pools_meet_minimums` checks it) and a row in `docs/en/voices.md`.
 - Every speaker of a part has a voice of its own (`SpeakerConfig.voice: VoiceChoice`: `Auto`,
   `Assigned` by the app, `Chosen` by the teacher and never replaced). The browser assigns as soon
   as the catalogue is there; `start_part_audio` / `start_exam_audio` assign again on the server
@@ -298,7 +298,7 @@ Dependency direction: `ui → application → {domain, infrastructure}`, `infras
 - The accent belongs to the voice: pools hold regional library voices (`en-gb-…`, `en-au-…`,
   `en-in-…`); the 30 classic voices (`despina`, `Puck`, …) are all General American and may only
   appear in the American pool. The built-in pools (`tts/default_voices.json`, compiled in,
-  chosen with `tools/voice_lab.py audition`, see `docs/voices.md`) list several voices per
+  chosen with `tools/voice_lab.py audition`, see `docs/en/voices.md`) list several voices per
   accent and gender plus the announcer; `voices.json` version 2 (`VOICES_PATH`) holds overrides only (a non-empty list
   replaces one pool). A 0.7 file is parsed strictly, then ignored: left at the 0.7 defaults it
   is renamed `voices.0.7.json` and the v2 template written; a customised one is kept and a

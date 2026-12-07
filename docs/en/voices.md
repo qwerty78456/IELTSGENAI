@@ -1,5 +1,7 @@
 # Voices: how they were chosen and what was measured
 
+> 🌐 [Tiếng Việt](../vi/voices.md) · **English**
+
 This is the record behind the 0.8 voice work: why recordings sounded like one American woman,
 what was tested against the real Gemini 3.8 TTS API, which decisions follow, and how the
 built-in voice pools were chosen. Re-run the tools below when Google changes the catalogue,

@@ -501,11 +501,13 @@ impl ExamState {
             }
         }
         if self.audio.step.is_running() {
-            self.audio.step = Step::Failed(if self.audio.job_id.is_some() {
-                "Cancelled here; the recording keeps running on the server. Use \"Check again\" to fetch it.".into()
-            } else {
-                "Cancelled".into()
-            });
+            self.audio.step = Step::Failed(
+                if self.audio.job_id.is_some() && self.audio.track.is_none() {
+                    "Cancelled here; the recording keeps running on the server. Use \"Check again\" to fetch it.".into()
+                } else {
+                    "Cancelled".into()
+                },
+            );
         }
     }
 }
@@ -603,7 +605,6 @@ pub fn ExamView() -> Element {
         let run = {
             let mut s = state.write();
             s.run += 1;
-            s.audio = AudioWork::default();
             s.run
         };
         let n = state.peek().exam.parts.len();
@@ -1877,24 +1878,14 @@ async fn run_part_script(mut state: Signal<ExamState>, run: u32, i: usize) -> bo
     };
     {
         let mut s = state.write();
-        s.exam.parts[i].passage = None;
-        s.exam.parts[i].tasks.clear();
         s.work[i].script_step = Step::Running;
-        s.work[i].passage_issues.clear();
-        s.work[i].tasks_step = Step::Idle;
-        s.work[i].task_issues.clear();
         if s.script_edit.as_ref().is_some_and(|(part, _)| *part == i) {
             s.script_edit = None;
         }
         if s.editing_task.is_some_and(|(part, _)| part == i) {
             s.editing_task = None;
         }
-        if s.audio.track.is_some() {
-            s.audio.stale = true;
-        }
-        s.naming.new_draft();
     }
-    stage_current(state, false);
     let (exam_id, provider) = {
         let s = state.peek();
         (s.exam.id, s.text_provider)
@@ -1903,14 +1894,23 @@ async fn run_part_script(mut state: Signal<ExamState>, run: u32, i: usize) -> bo
     if !still_current(state, run) {
         return false;
     }
+    let succeeded = outcome.is_ok();
     let usable = {
         let mut s = state.write();
         match outcome {
             Ok(draft) => {
                 let usable = !has_errors(&draft.issues);
                 s.exam.parts[i].passage = Some(draft.passage);
+                s.exam.parts[i].tasks.clear();
                 s.work[i].passage_issues = draft.issues;
+                s.work[i].tasks_step = Step::Idle;
+                s.work[i].task_issues.clear();
                 s.work[i].script_step = Step::Done;
+                if s.audio.track.is_some() || s.audio.job_id.is_some() {
+                    s.audio.stale = true;
+                    s.audio.stale = s.audio_script_stale();
+                }
+                s.naming.new_draft();
                 usable
             }
             Err(e) => {
@@ -1919,7 +1919,11 @@ async fn run_part_script(mut state: Signal<ExamState>, run: u32, i: usize) -> bo
             }
         }
     };
-    auto_save(state);
+    if succeeded {
+        auto_save(state);
+    } else {
+        spawn_forever(refresh_spend(state));
+    }
     // The summary for the download names, once the last script of a run is
     // in: one request for the exam, not one per part.
     let (all_written, any_script) = {
@@ -1954,21 +1958,17 @@ async fn run_part_tasks(mut state: Signal<ExamState>, run: u32, i: usize) {
             s.text_provider,
         )
     };
-    {
+    let had_tasks = {
         let mut s = state.write();
-        // New questions for a part get a new download name; a part's first
-        // ones keep the name the exam's files may already have.
-        if !s.exam.parts[i].tasks.is_empty() {
-            s.naming.new_draft();
-        }
-        s.exam.parts[i].tasks.clear();
-        s.work[i].task_issues.clear();
+        let had_tasks = !s.exam.parts[i].tasks.is_empty();
         s.work[i].tasks_step = Step::Running;
         if s.editing_task.is_some_and(|(part, _)| part == i) {
             s.editing_task = None;
         }
-    }
-    stage_current(state, false);
+        had_tasks
+    };
+    let mut new_tasks = Vec::with_capacity(task_count);
+    let mut new_issues = Vec::new();
     for task_index in 0..task_count {
         let request = TaskRequest {
             format,
@@ -1983,21 +1983,39 @@ async fn run_part_tasks(mut state: Signal<ExamState>, run: u32, i: usize) {
         }
         match outcome {
             Ok(draft) => {
-                let mut s = state.write();
-                s.exam.parts[i].tasks.push(draft.task);
-                s.work[i].task_issues.extend(draft.issues);
-                drop(s);
-                stage_current(state, false);
+                new_tasks.push(draft.task);
+                new_issues.extend(draft.issues);
             }
             Err(e) => {
-                state.write().work[i].tasks_step =
-                    Step::Failed(format!("Question generation failed: {e}"));
-                auto_save(state);
+                let save_partial = {
+                    let mut s = state.write();
+                    s.work[i].tasks_step = Step::Failed(format!("Question generation failed: {e}"));
+                    if !had_tasks && !new_tasks.is_empty() {
+                        s.exam.parts[i].tasks = new_tasks;
+                        s.work[i].task_issues = new_issues;
+                        true
+                    } else {
+                        false
+                    }
+                };
+                if save_partial {
+                    auto_save(state);
+                } else {
+                    spawn_forever(refresh_spend(state));
+                }
                 return;
             }
         }
     }
-    state.write().work[i].tasks_step = Step::Done;
+    {
+        let mut s = state.write();
+        if had_tasks {
+            s.naming.new_draft();
+        }
+        s.exam.parts[i].tasks = new_tasks;
+        s.work[i].task_issues = new_issues;
+        s.work[i].tasks_step = Step::Done;
+    }
     auto_save(state);
     // Only the last part to finish sees the exam complete.
     if prefs::auto_download() && state.peek().exam.is_complete() {
@@ -2007,27 +2025,18 @@ async fn run_part_tasks(mut state: Signal<ExamState>, run: u32, i: usize) {
 
 /// Starts the exam recording job and waits for it.
 async fn run_exam_audio(mut state: Signal<ExamState>, run: u32, request: ExamAudioRequest) {
-    {
+    let (exam_id, is_fresh, recorded_parts) = {
         let mut s = state.write();
-        // Recording again, or a new take of a part, gets a new download name.
-        // A first recording, or one replacing a recording a new script made
-        // stale (that script started a new name already), keeps the name.
-        let current = s.audio.track.is_some() && !s.audio.stale;
-        if current || request.parts.iter().any(|p| p.fresh) {
-            s.naming.new_draft();
-        }
-        s.audio = AudioWork {
-            step: Step::Running,
-            ..AudioWork::default()
-        };
-    }
-    stage_current(state, false);
-    let exam_id = state.peek().exam.id;
-    let recorded_parts: Vec<(u8, Vec<Line>)> = request
-        .parts
-        .iter()
-        .map(|p| (p.passage.part, p.passage.lines.clone()))
-        .collect();
+        s.audio.step = Step::Running;
+        s.audio.progress = 0.0;
+        let is_fresh = request.parts.iter().any(|p| p.fresh);
+        let recorded_parts: Vec<(u8, Vec<Line>)> = request
+            .parts
+            .iter()
+            .map(|p| (p.passage.part, p.passage.lines.clone()))
+            .collect();
+        (s.exam.id, is_fresh, recorded_parts)
+    };
     let started = start_exam_audio(request, Some(exam_id)).await;
     if !still_current(state, run) {
         return;
@@ -2043,6 +2052,13 @@ async fn run_exam_audio(mut state: Signal<ExamState>, run: u32, request: ExamAud
         // Keep the voices and script turns the server records with (the same
         // rule as here, so normally nothing changes); the save below stores both.
         let mut s = state.write();
+        // Recording again, or a new take of a part, gets a new download name.
+        // A first recording, or one replacing a recording a new script made
+        // stale (that script started a new name already), keeps the name.
+        let current = s.audio.track.is_some() && !s.audio_script_stale();
+        if current || is_fresh {
+            s.naming.new_draft();
+        }
         for ((number, lines), speakers) in recorded_parts.into_iter().zip(started.parts) {
             if let Some(part) = s.exam.parts.iter_mut().find(|p| p.spec.number == number) {
                 if part.speakers != speakers {
@@ -2053,6 +2069,8 @@ async fn run_exam_audio(mut state: Signal<ExamState>, run: u32, request: ExamAud
             }
         }
         s.audio.job_id = Some(started.job_id.clone());
+        s.audio.track = None;
+        s.audio.stale = false;
         s.audio.stale = s.audio_script_stale();
     }
     auto_save(state);

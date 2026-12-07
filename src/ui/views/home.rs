@@ -200,6 +200,16 @@ impl HomeState {
         self.naming.new_draft();
     }
 
+    /// Starts a script regeneration run without wiping existing results until
+    /// the new script actually arrives.
+    fn prepare_script_run(&mut self) {
+        self.run += 1;
+        self.pipeline_note = None;
+        self.script_error = None;
+        self.script_edit = None;
+        self.editing_task = None;
+    }
+
     /// The questions' issues against the script, after it was edited or a
     /// block was.
     fn revalidate_tasks(&mut self) {
@@ -323,7 +333,7 @@ impl HomeState {
         }
         if self.is_generating_audio {
             self.is_generating_audio = false;
-            self.audio_error = Some(if self.audio_job_id.is_some() {
+            self.audio_error = Some(if self.audio_job_id.is_some() && self.audio.is_none() {
                 "Cancelled here; the recording keeps running on the server. Use \"Check again\" to fetch it.".into()
             } else {
                 "Cancelled".into()
@@ -491,7 +501,7 @@ pub fn Home() -> Element {
                 return;
             }
         };
-        state.write().reset_results();
+        state.write().prepare_script_run();
         let run = state().run;
         spawn_forever(async move {
             run_script(state, run, request).await;
@@ -520,7 +530,7 @@ pub fn Home() -> Element {
                 return;
             }
         };
-        state.write().reset_results();
+        state.write().prepare_script_run();
         let run = state().run;
         let (format, part) = (request.format, request.part);
         let current_speakers = request.speakers.clone();
@@ -562,7 +572,7 @@ pub fn Home() -> Element {
                 return;
             }
         };
-        state.write().reset_results();
+        state.write().prepare_script_run();
         let run = state().run;
         let (format, part) = (request.format, request.part);
         let current_speakers = request.speakers.clone();
@@ -1154,6 +1164,17 @@ async fn run_script(
             Ok(draft) => {
                 s.passage = Some(draft.passage.clone());
                 s.passage_issues = draft.issues;
+                s.script_error = None;
+                s.tasks.clear();
+                s.task_issues.clear();
+                s.tasks_error = None;
+                s.editing_task = None;
+                s.audio = None;
+                s.audio_job_id = None;
+                s.audio_error = None;
+                s.recorded_for.clear();
+                s.recorded_lines.clear();
+                s.naming.new_draft();
                 Some(draft.passage)
             }
             Err(e) => {
@@ -1187,19 +1208,16 @@ async fn run_tasks(
         .map(|p| p.tasks.len())
         .unwrap_or(0);
     let provider = state.peek().text_provider;
-    {
+    let had_tasks = {
         let mut s = state.write();
-        // New questions for this script get a new download name; the first
-        // ones keep the one a downloaded recording may already have.
-        if !s.tasks.is_empty() {
-            s.naming.new_draft();
-        }
-        s.tasks.clear();
-        s.task_issues.clear();
         s.tasks_error = None;
         s.editing_task = None;
         s.is_generating_tasks = true;
-    }
+        !s.tasks.is_empty()
+    };
+    let mut new_tasks = Vec::with_capacity(task_count);
+    let mut new_issues = Vec::new();
+    let mut error = None;
     for task_index in 0..task_count {
         let request = TaskRequest {
             format,
@@ -1214,12 +1232,11 @@ async fn run_tasks(
         }
         match outcome {
             Ok(draft) => {
-                let mut s = state.write();
-                s.tasks.push(draft.task);
-                s.task_issues.extend(draft.issues);
+                new_tasks.push(draft.task);
+                new_issues.extend(draft.issues);
             }
             Err(e) => {
-                state.write().tasks_error = Some(format!("Question generation failed: {e}"));
+                error = Some(format!("Question generation failed: {e}"));
                 break;
             }
         }
@@ -1227,7 +1244,25 @@ async fn run_tasks(
     let complete = {
         let mut s = state.write();
         s.is_generating_tasks = false;
-        s.tasks_error.is_none() && s.tasks.len() == task_count
+        match error {
+            None if new_tasks.len() == task_count => {
+                if had_tasks {
+                    s.naming.new_draft();
+                }
+                s.tasks = new_tasks;
+                s.task_issues = new_issues;
+                true
+            }
+            Some(err) => {
+                s.tasks_error = Some(err);
+                if !had_tasks && !new_tasks.is_empty() {
+                    s.tasks = new_tasks;
+                    s.task_issues = new_issues;
+                }
+                false
+            }
+            None => false,
+        }
     };
     if complete && prefs::auto_download() {
         download_part_docx(state);
@@ -1237,17 +1272,11 @@ async fn run_tasks(
 /// Starts the recording job and waits for its WAV.
 async fn run_audio(mut state: Signal<HomeState>, run: u32, request: AudioRequest) {
     let lines = request.passage.lines.clone();
+    let is_fresh = request.fresh;
     {
         let mut s = state.write();
-        // A new take gets a new download name; the first recording keeps the
-        // one the questions may already have.
-        if s.audio.is_some() || request.fresh {
-            s.naming.new_draft();
-        }
         s.is_generating_audio = true;
         s.audio_error = None;
-        s.audio_job_id = None;
-        s.audio = None;
     }
     let started = start_part_audio(request, None).await;
     if !still_current(state, run) {
@@ -1266,9 +1295,15 @@ async fn run_audio(mut state: Signal<HomeState>, run: u32, request: AudioRequest
         // Keep the voices the server records with (the same rule as here,
         // so normally nothing changes), and note them as the recording's.
         let mut s = state.write();
+        // A new take gets a new download name; the first recording keeps the
+        // one the questions may already have.
+        if s.audio.is_some() || is_fresh {
+            s.naming.new_draft();
+        }
         if effective_speakers(&s) != started.speakers {
             s.custom_speakers = started.speakers.clone();
         }
+        s.audio = None;
         s.recorded_for = started.speakers;
         s.recorded_lines = lines;
         s.audio_job_id = Some(started.job_id.clone());

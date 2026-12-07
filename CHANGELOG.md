@@ -3,6 +3,54 @@
 Mọi thay đổi đáng kể của dự án được ghi ở đây. Định dạng theo tinh thần
 [Keep a Changelog](https://keepachangelog.com/vi/1.1.0/), phiên bản theo SemVer.
 
+## [0.11.1] – 2026-12-07 — 🛡️ "Không mất đề khi tạo lại lỗi, kiểm đáp án chặt hơn." · "Failed retries keep your draft, stricter answer checks."
+
+Bản vá ổn định chuẩn bị cho **closed alpha**: sửa toàn bộ 3 lỗi P1 và 3 lỗi P2 từ đợt kiểm định `0.11.0`. **Tạo lại kịch bản, câu hỏi hay bản thu bị lỗi hoặc hủy không còn xóa mất bài đã lưu; cảnh báo bản thu cũ theo sát đúng nội dung kịch bản đã thu; bộ kiểm định đáp án văn bản khớp theo ranh giới từ/số và kiểm từng biến thể; parser kịch bản chặn nhãn người nói lạ; và bộ nhớ đệm giọng nói gộp request trùng kèm ghi sổ đầy đủ chi phí các chunk hoàn tất muộn.** Bản này cũng thêm nhãn phiên bản + hộp `Debug info` sao chép nhanh trên giao diện và CI miễn phí trên GitHub Actions.
+*Stability patch preparing for **closed alpha**, resolving all 3 P1 and 3 P2 defects from the `0.11.0` readiness audit. **Failed or cancelled script, question, or audio regenerations no longer overwrite saved drafts; stale-recording warnings follow the recorded script lines instead of being cleared on job completion; text-answer grounding enforces word/number boundaries and checks every variant; `Passage::parse` rejects unknown speaker labels; and the speech cache coalesces concurrent misses while flushing late chunk spend to SQLite.** Also adds a navbar version badge, a copyable `Debug info` box, and a free GitHub Actions CI workflow.*
+
+### English
+
+#### Fixed
+
+- **Non-destructive regeneration (`F1`).** `run_part_script`, `run_part_tasks`, and `run_exam_audio` (and the matching flows on the One part page) keep the existing passage, questions, and recording until replacement data succeeds, instead of wiping them and auto-saving an empty draft on failure; failed script runs also skip the download-name `prefetch`.
+- **Stale recording tracking (`F2`).** `ExamPart` now stores `recorded_lines` (backwards-compatible with older saved exams), `ExamState::audio_script_stale()` derives staleness from the script turns, and `fetch_exam_audio` no longer clears `audio.stale` unconditionally when an earlier job finishes after a script edit.
+- **Token-boundary text grounding (`F3`).** Text answers and verbatim `evidence` quotes require complete token boundaries (`occurs_in_normalized`), preventing substring false positives such as `"art"` in `"department"` or `"5"` in `"15"`. Every variant in `Answer::Text` is checked: an ungrounded primary key is an Error and an ungrounded alternative is a Warning, while equivalent integer forms (`"100"` ↔ `"one hundred"`, `"2,500"` ↔ `"2500"`) remain accepted.
+- **Strict speaker labels in `Passage::parse` (`F4`).** Unknown speaker labels (e.g. `Speaker C:` in a two-speaker part) or labels missing a colon are refused with their line number instead of being merged into the previous turn and read aloud; known labels tolerate case differences, and valid continuation lines (`Time: ten sharp.`) stay intact.
+- **Single-flight TTS cache (`F6`) & late-chunk ledger flush (`F5`).** Concurrent `Reuse::Allow` cache misses for the same key share one synthesis call (`IN_FLIGHT` per cache file path); `GeminiClient::take_usage_and_seal` / `flush_late_usage` ensures chunks finishing after a failed job still reach the SQLite `usage` ledger without double-counting.
+
+#### Added
+
+- **Alpha diagnostics & CI.** Added `v0.11.1` version badge to `#navbar`, a collapsible `Debug info` panel with one-click clipboard copy (`DebugInfoBox`, never exposing API keys) on both pages, and `.github/workflows/ci.yml` running format, check, and free unit test suites.
+- **E2E regressions.** Extended `packaging/save-safety.cjs` with Group 11 (F1 failed regeneration preservation) and Group 12 (F2 stale recording warning across cancel, edit, and Check again).
+
+### Tiếng Việt
+
+#### Sửa lỗi
+
+- **Không mất đề khi tạo lại lỗi (`F1`).** Các luồng tạo lại kịch bản, câu hỏi và ghi âm trên cả hai trang giữ nguyên nội dung cũ cho đến khi kết quả mới thành công, không gọi `auto_save` đè trạng thái rỗng khi lỗi mạng/503 hoặc bấm Cancel; khi sinh kịch bản thất bại cũng không gọi AI đặt tên file (`prefetch`).
+- **Giữ đúng cảnh báo bản thu cũ (`F2`).** `ExamPart` lưu `recorded_lines` (tương thích ngược với đề cũ), `ExamState::audio_script_stale()` đối chiếu trực tiếp với kịch bản hiện tại, và `fetch_exam_audio` không còn xóa cứng cờ `stale` khi job cũ hoàn tất sau khi đã sửa kịch bản.
+- **Kiểm định đáp án chặt hơn (`F3`).** Kiểm tra đáp án văn bản và `evidence` theo ranh giới từ/số (`occurs_in_normalized`), loại bỏ khớp chuỗi con sai (`"art"` trong `"department"`, `"5"` trong `"15"`). Kiểm tra từng biến thể: đáp án chính không xuất hiện báo Error, biến thể phụ không xuất hiện báo Warning, vẫn hỗ trợ quy đổi số nguyên tương đương (`"100"` ↔ `"one hundred"`, `"2,500"` ↔ `"2500"`).
+- **Chặn nhãn người nói lạ (`F4`).** `Passage::parse` từ chối nhãn lạ (`Speaker C:` trong hội thoại 2 người) hoặc nhãn thiếu dấu hai chấm kèm số dòng thay vì gộp vào lượt nói trước; vẫn chuẩn hóa hoa/thường cho nhãn hợp lệ và giữ dòng tiếp nối hợp lệ (`Time: ten sharp.`).
+- **Gộp cache trùng (`F6`) & chống rơi chi phí (`F5`).** Các yêu cầu `Reuse::Allow` đồng thời bị cache miss cùng khóa chỉ gọi tổng hợp TTS 1 lần; `take_usage_and_seal` / `flush_late_usage` ghi nhận đầy đủ chi phí của các chunk hoàn tất sau khi job lỗi vào bảng `usage`.
+
+#### Bổ sung
+
+- **Hỗ trợ báo lỗi Closed Alpha & CI.** Hiển thị phiên bản trên thanh điều hướng, hộp `Debug info` sao chép nhanh thông tin phiên bản/ID/lỗi (không chứa API key) trên cả hai trang và `.github/workflows/ci.yml` chạy bộ kiểm tra miễn phí.
+- **Kiểm thử trình duyệt.** Thêm Nhóm 11 (F1) và Nhóm 12 (F2) vào `packaging/save-safety.cjs`.
+
+### 📊 Con số biết nói · Numbers
+
+| Kiểm tra · Check | Kết quả · Result |
+|---|---|
+| `cargo fmt --check` | sạch · clean |
+| `cargo check` web / server / wasm32 | sạch, **0 warning** cả ba · clean, **0 warnings** on all three |
+| `cargo test --features server --no-default-features` | **375/375**, 7 test chạy tay · 7 manual (0.11.0: 367) |
+| `cargo test` (mặc định · default feature) | **152/152**, 1 test chạy tay · 1 manual (0.11.0: 146) |
+| `save-safety.cjs` (bản release, Brave headless · release bundle, headless Brave) | ✅ **12/12** nhóm (gồm Nhóm 11 F1 & Nhóm 12 F2), 0 lỗi runtime · groups, 0 runtime errors |
+| Bản Windows 0.11.1 · Windows build | _pending build_ |
+| `smoke.py` trên chính file `.exe` phát hành · on the release EXE | _pending smoke_ |
+| Tiền tốn cho 0.11.1 · Spend for 0.11.1 | **$0** (toàn bộ kiểm thử chạy cục bộ / giả lập · all checks offline / mocked) |
+
 ## [0.11.0] – 2026-10-20 — ✏️ "Giáo viên sửa được kịch bản và câu hỏi." · "Teachers can edit scripts and questions."
 
 Đến 0.10.0, kịch bản, câu hỏi và đáp án chỉ xem được; muốn sửa một chữ phải sinh

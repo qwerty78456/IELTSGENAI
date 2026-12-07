@@ -428,13 +428,46 @@ fn validate_item(item: &Item, task: &Task, haystack: Option<&str>) -> Vec<Valida
                 for variant in variants {
                     issues.extend(check_text_answer(variant, *limit, number));
                 }
-                if let Some(haystack) = haystack
-                    && !variants.iter().any(|v| haystack.contains(&normalize(v)))
-                {
-                    issues.push(ValidationIssue::error(
-                        number,
-                        format!("Key \"{}\" does not occur in the script", variants[0]),
-                    ));
+                if let Some(haystack) = haystack {
+                    let grounded: Vec<&str> = variants
+                        .iter()
+                        .map(String::as_str)
+                        .filter(|v| occurs_in_normalized(haystack, &normalize(v)))
+                        .collect();
+                    if grounded.is_empty() {
+                        issues.push(ValidationIssue::error(
+                            number,
+                            format!("Key \"{}\" does not occur in the script", variants[0]),
+                        ));
+                    } else {
+                        let grounded_numbers: Vec<u64> = grounded
+                            .iter()
+                            .filter_map(|g| parse_cardinal_value(g))
+                            .collect();
+                        for (idx, variant) in variants.iter().enumerate() {
+                            if occurs_in_normalized(haystack, &normalize(variant)) {
+                                continue;
+                            }
+                            if parse_cardinal_value(variant)
+                                .is_some_and(|n| grounded_numbers.contains(&n))
+                            {
+                                continue;
+                            }
+                            if idx == 0 {
+                                issues.push(ValidationIssue::error(
+                                    number,
+                                    format!("Key \"{variant}\" does not occur in the script"),
+                                ));
+                            } else {
+                                issues.push(ValidationIssue::warning(
+                                    number,
+                                    format!(
+                                        "Alternative answer \"{variant}\" does not occur verbatim in the script"
+                                    ),
+                                ));
+                            }
+                        }
+                    }
                 }
             }
             _ => issues.push(ValidationIssue::error(
@@ -449,7 +482,7 @@ fn validate_item(item: &Item, task: &Task, haystack: Option<&str>) -> Vec<Valida
                 number,
                 "No evidence quoted from the script",
             ));
-        } else if !haystack.contains(&normalize(&item.evidence)) {
+        } else if !occurs_in_normalized(haystack, &normalize(&item.evidence)) {
             issues.push(ValidationIssue::warning(
                 number,
                 "The quoted evidence is not verbatim from the script",
@@ -556,6 +589,124 @@ pub fn normalize(text: &str) -> String {
         }
     }
     out
+}
+
+/// True when `needle` occurs in `haystack` as one or more complete,
+/// whitespace-delimited tokens (both already produced by `normalize`).
+fn occurs_in_normalized(haystack: &str, needle: &str) -> bool {
+    if needle.is_empty() {
+        return false;
+    }
+    let bytes = haystack.as_bytes();
+    haystack.match_indices(needle).any(|(at, _)| {
+        let before_ok = at == 0 || bytes[at - 1] == b' ';
+        let after = at + needle.len();
+        let after_ok = after == bytes.len() || bytes[after] == b' ';
+        before_ok && after_ok
+    })
+}
+
+/// Parses an integer digit token (`"100"`, `"2,500"`) or English cardinal
+/// phrase (`"one hundred"`, `"twenty-five"`, `"one hundred and twenty"`) to
+/// its numeric value so equivalent number representations across answer
+/// variants (`"100"` / `"one hundred"`) can be recognized.
+fn parse_cardinal_value(text: &str) -> Option<u64> {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if !trimmed.contains(char::is_whitespace)
+        && !trimmed.starts_with(',')
+        && !trimmed.ends_with(',')
+        && trimmed.chars().any(|c| c.is_ascii_digit())
+        && trimmed.chars().all(|c| c.is_ascii_digit() || c == ',')
+    {
+        let digits: String = trimmed.chars().filter(|&c| c != ',').collect();
+        return digits.parse::<u64>().ok();
+    }
+    let parts: Vec<String> = trimmed
+        .split(|c: char| c.is_whitespace() || c == '-')
+        .filter(|s| !s.is_empty())
+        .map(word_form)
+        .collect();
+    if parts.is_empty() || parts.iter().any(String::is_empty) {
+        return None;
+    }
+    let mut total: u64 = 0;
+    let mut current: u64 = 0;
+    let mut seen_word = false;
+    for (i, part) in parts.iter().enumerate() {
+        if part == "and" {
+            if !seen_word || i + 1 >= parts.len() {
+                return None;
+            }
+            continue;
+        }
+        seen_word = true;
+        if let Some(unit) = cardinal_unit(part) {
+            current = current.checked_add(unit)?;
+        } else if part == "hundred" {
+            if current == 0 {
+                current = 1;
+            }
+            current = current.checked_mul(100)?;
+        } else if let Some(scale) = cardinal_scale(part) {
+            if current == 0 {
+                current = 1;
+            }
+            total = total.checked_add(current.checked_mul(scale)?)?;
+            current = 0;
+        } else {
+            return None;
+        }
+    }
+    if !seen_word {
+        return None;
+    }
+    total.checked_add(current)
+}
+
+fn cardinal_unit(word: &str) -> Option<u64> {
+    Some(match word {
+        "zero" => 0,
+        "one" => 1,
+        "two" => 2,
+        "three" => 3,
+        "four" => 4,
+        "five" => 5,
+        "six" => 6,
+        "seven" => 7,
+        "eight" => 8,
+        "nine" => 9,
+        "ten" => 10,
+        "eleven" => 11,
+        "twelve" => 12,
+        "thirteen" => 13,
+        "fourteen" => 14,
+        "fifteen" => 15,
+        "sixteen" => 16,
+        "seventeen" => 17,
+        "eighteen" => 18,
+        "nineteen" => 19,
+        "twenty" => 20,
+        "thirty" => 30,
+        "forty" => 40,
+        "fifty" => 50,
+        "sixty" => 60,
+        "seventy" => 70,
+        "eighty" => 80,
+        "ninety" => 90,
+        _ => return None,
+    })
+}
+
+fn cardinal_scale(word: &str) -> Option<u64> {
+    Some(match word {
+        "thousand" => 1_000,
+        "million" => 1_000_000,
+        "billion" => 1_000_000_000,
+        _ => return None,
+    })
 }
 
 /// The word limit of one accepted answer. With "AND/OR A NUMBER" the answer
@@ -1363,6 +1514,191 @@ mod tests {
             issues[0].message.contains("1 to 35"),
             "{}",
             issues[0].message
+        );
+    }
+
+    fn text_task_with(limit: WordLimit, variants: Vec<&str>, evidence: &str) -> Task {
+        Task {
+            spec: TaskSpec::new(TaskKind::ShortAnswer(limit), 21, 21),
+            instruction: String::new(),
+            shared_options: vec![],
+            summary: None,
+            items: vec![Item {
+                number: 21,
+                stem: "Answer the question.".into(),
+                options: vec![],
+                answer: Answer::Text(variants.into_iter().map(String::from).collect()),
+                evidence: evidence.into(),
+            }],
+        }
+    }
+
+    #[test]
+    fn grounding_requires_word_and_number_boundaries() {
+        let dept = Passage::parse(
+            1,
+            "study",
+            "Speaker A: The department studies chemistry.",
+            &["Speaker A".to_string()],
+        )
+        .unwrap();
+        let issues = validate_task(
+            &text_task_with(WordLimit::words(2), vec!["art"], "studies chemistry"),
+            Some(&dept),
+        );
+        assert!(
+            messages(&issues, Severity::Error)
+                .iter()
+                .any(|m| m.contains("Key \"art\"")),
+            "{issues:?}"
+        );
+
+        let seats = Passage::parse(
+            1,
+            "seats",
+            "Speaker A: There are 15 seats available.",
+            &["Speaker A".to_string()],
+        )
+        .unwrap();
+        let issues = validate_task(
+            &text_task_with(
+                WordLimit::words_or_number(1),
+                vec!["5"],
+                "15 seats available",
+            ),
+            Some(&seats),
+        );
+        assert!(
+            messages(&issues, Severity::Error)
+                .iter()
+                .any(|m| m.contains("Key \"5\"")),
+            "{issues:?}"
+        );
+
+        let issues = validate_task(
+            &text_task_with(WordLimit::words(2), vec!["---"], "15 seats available"),
+            Some(&seats),
+        );
+        assert!(has_errors(&issues), "{issues:?}");
+
+        let cost = Passage::parse(
+            1,
+            "fee",
+            "Speaker A: The course costs 2,500 dollars.",
+            &["Speaker A".to_string()],
+        )
+        .unwrap();
+        let ok = validate_task(
+            &text_task_with(
+                WordLimit::words_or_number(1),
+                vec!["2,500"],
+                "costs 2,500 dollars",
+            ),
+            Some(&cost),
+        );
+        assert!(ok.is_empty(), "{ok:?}");
+
+        let higher = Passage::parse(
+            1,
+            "fee",
+            "Speaker A: The course costs 12,500 dollars.",
+            &["Speaker A".to_string()],
+        )
+        .unwrap();
+        let issues = validate_task(
+            &text_task_with(
+                WordLimit::words_or_number(1),
+                vec!["2,500"],
+                "costs 12,500 dollars",
+            ),
+            Some(&higher),
+        );
+        assert!(
+            messages(&issues, Severity::Error)
+                .iter()
+                .any(|m| m.contains("Key \"2,500\"")),
+            "{issues:?}"
+        );
+    }
+
+    #[test]
+    fn grounding_checks_primary_and_alternative_variants() {
+        let london = Passage::parse(
+            1,
+            "meeting",
+            "Speaker A: The meeting is in London.",
+            &["Speaker A".to_string()],
+        )
+        .unwrap();
+
+        let bad_primary = validate_task(
+            &text_task_with(
+                WordLimit::words(2),
+                vec!["Paris", "London"],
+                "The meeting is in London",
+            ),
+            Some(&london),
+        );
+        assert!(
+            messages(&bad_primary, Severity::Error)
+                .iter()
+                .any(|m| m.contains("Key \"Paris\"")),
+            "{bad_primary:?}"
+        );
+
+        let bad_alt = validate_task(
+            &text_task_with(
+                WordLimit::words(2),
+                vec!["London", "Paris"],
+                "The meeting is in London",
+            ),
+            Some(&london),
+        );
+        assert!(!has_errors(&bad_alt), "{bad_alt:?}");
+        assert!(
+            messages(&bad_alt, Severity::Warning)
+                .iter()
+                .any(|m| m.contains("Alternative answer \"Paris\"")),
+            "{bad_alt:?}"
+        );
+
+        let fee = Passage::parse(
+            1,
+            "fee",
+            "Speaker A: The fee is 2,500 dollars.",
+            &["Speaker A".to_string()],
+        )
+        .unwrap();
+        let equiv = validate_task(
+            &text_task_with(
+                WordLimit::words_or_number(1),
+                vec!["2500", "2,500"],
+                "The fee is 2,500 dollars",
+            ),
+            Some(&fee),
+        );
+        assert!(equiv.is_empty(), "{equiv:?}");
+
+        let fifteen = Passage::parse(
+            1,
+            "fee",
+            "Speaker A: The fee is 15 dollars.",
+            &["Speaker A".to_string()],
+        )
+        .unwrap();
+        let bad_num = validate_task(
+            &text_task_with(
+                WordLimit::words_or_number(1),
+                vec!["5", "15"],
+                "The fee is 15 dollars",
+            ),
+            Some(&fifteen),
+        );
+        assert!(
+            messages(&bad_num, Severity::Error)
+                .iter()
+                .any(|m| m.contains("Key \"5\"")),
+            "{bad_num:?}"
         );
     }
 }

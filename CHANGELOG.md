@@ -47,8 +47,8 @@ Bản vá ổn định chuẩn bị cho **closed alpha**: sửa toàn bộ 3 l�
 | `cargo test --features server --no-default-features` | **375/375**, 7 test chạy tay · 7 manual (0.11.0: 367) |
 | `cargo test` (mặc định · default feature) | **152/152**, 1 test chạy tay · 1 manual (0.11.0: 146) |
 | `save-safety.cjs` (bản release, Brave headless · release bundle, headless Brave) | ✅ **12/12** nhóm (gồm Nhóm 11 F1 & Nhóm 12 F2), 0 lỗi runtime · groups, 0 runtime errors |
-| Bản Windows 0.11.1 · Windows build | _pending build_ |
-| `smoke.py` trên chính file `.exe` phát hành · on the release EXE | _pending smoke_ |
+| Bản Windows 0.11.1 · Windows build | `.exe` **10,0 MB** (10.046.464 byte, SHA-256 `ddd9b6655a4422d43a501b4af5f7b9b6ed70ddb6ea69a59fb2f5788af7a0cf2e`; bản Linux giữ ở 0.11.0 · Linux stays on 0.11.0) |
+| `smoke.py` trên chính file `.exe` phát hành · on the release EXE | ✅ đạt, kể cả cài đặt `TEXT_PROVIDER`, các dòng key khi khởi động và đóng cửa sổ console · passed, including the text-provider setting, startup key lines and closing the console window; "không có key" không chạy được trên máy build · "no key" skipped on the build host |
 | Tiền tốn cho 0.11.1 · Spend for 0.11.1 | **$0** (toàn bộ kiểm thử chạy cục bộ / giả lập · all checks offline / mocked) |
 
 ## [0.11.0] – 2026-10-20 — ✏️ "Giáo viên sửa được kịch bản và câu hỏi." · "Teachers can edit scripts and questions."

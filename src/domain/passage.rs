@@ -51,7 +51,10 @@ pub struct Passage {
 
 impl Passage {
     /// Parses "Speaker A: ..." text. Continuation lines belong to the previous
-    /// turn; leading markdown decoration around a label is tolerated.
+    /// turn; leading markdown decoration and speaker-label casing are
+    /// tolerated for known speakers, while unknown speaker labels or labels
+    /// missing a colon are refused with their line number instead of being
+    /// merged into the previous turn.
     pub fn parse(
         part: u8,
         topic: impl Into<String>,
@@ -59,13 +62,19 @@ impl Passage {
         labels: &[String],
     ) -> Result<Self, DomainError> {
         let mut lines: Vec<Line> = Vec::new();
-        for raw in text.lines() {
+        for (index, raw) in text.lines().enumerate() {
             let trimmed = raw.trim().trim_start_matches(['*', '-', '#', '>', ' ']);
             if trimmed.is_empty() {
                 continue;
             }
+            if let Some(problem) = label_problem(trimmed, labels, false) {
+                return Err(DomainError::InvalidPassage(format!(
+                    "Line {}: {problem}",
+                    index + 1
+                )));
+            }
             let labelled = labels.iter().find_map(|label| {
-                let rest = trimmed.strip_prefix(label.as_str())?;
+                let rest = strip_label_prefix(trimmed, label.as_str(), false)?;
                 let rest = rest.trim_start_matches(['*', ' ']);
                 let rest = rest.strip_prefix(':')?;
                 Some((
@@ -104,11 +113,10 @@ impl Passage {
     }
 
     /// Parses a script the teacher edited, one "Speaker A: ..." turn per line
-    /// as `script_text` shows it. Stricter than `parse`, which tolerates model
-    /// output: a line that starts like a speaker label but names no speaker
-    /// of this part ("speaker b:", "Speaker C:" in a dialogue of two), or a
-    /// label without its colon, is refused with its line number instead of
-    /// being joined to the previous turn and read aloud.
+    /// as `script_text` shows it. Stricter than `parse` on label spelling:
+    /// a line that starts like a speaker label in the wrong case or names no
+    /// speaker of this part ("speaker b:", "Speaker C:" in a dialogue of two),
+    /// or a label without its colon, is refused with its line number.
     pub fn parse_edited(
         part: u8,
         topic: impl Into<String>,
@@ -117,7 +125,7 @@ impl Passage {
     ) -> Result<Self, DomainError> {
         for (index, raw) in text.lines().enumerate() {
             let line = raw.trim().trim_start_matches(['*', '-', '#', '>', ' ']);
-            if let Some(problem) = edited_label_problem(line, labels) {
+            if let Some(problem) = label_problem(line, labels, true) {
                 return Err(DomainError::InvalidPassage(format!(
                     "Line {}: {problem}",
                     index + 1
@@ -232,9 +240,21 @@ impl Passage {
     }
 }
 
-/// What is wrong with the label of one edited line, if anything
-/// (`Passage::parse_edited`).
-fn edited_label_problem(line: &str, labels: &[String]) -> Option<String> {
+/// Matches `label` at the start of `line` (strictly or ASCII case-insensitively),
+/// ensuring it is not just a prefix of another word like `"Speaker AB"`.
+fn strip_label_prefix<'a>(line: &'a str, label: &str, strict_case: bool) -> Option<&'a str> {
+    if strict_case {
+        line.strip_prefix(label)
+    } else if line.len() >= label.len() && line.is_char_boundary(label.len()) {
+        let (head, tail) = line.split_at(label.len());
+        head.eq_ignore_ascii_case(label).then_some(tail)
+    } else {
+        None
+    }
+}
+
+/// What is wrong with the label of one line, if anything.
+fn label_problem(line: &str, labels: &[String], strict_case: bool) -> Option<String> {
     // "Speaker A or Speaker B", "Speaker A, Speaker B or Speaker C".
     let speakers = match labels.split_last() {
         Some((last, [])) => last.clone(),
@@ -243,7 +263,14 @@ fn edited_label_problem(line: &str, labels: &[String]) -> Option<String> {
     };
     if let Some((head, _)) = line.split_once(':') {
         let head = head.trim_matches(['*', ' ']);
-        if labels.iter().any(|label| label == head) {
+        let matches = labels.iter().any(|label| {
+            if strict_case {
+                label == head
+            } else {
+                label.eq_ignore_ascii_case(head)
+            }
+        });
+        if matches {
             return None;
         }
         if looks_like_label(head) {
@@ -253,7 +280,7 @@ fn edited_label_problem(line: &str, labels: &[String]) -> Option<String> {
         }
     }
     for label in labels {
-        let Some(rest) = line.strip_prefix(label.as_str()) else {
+        let Some(rest) = strip_label_prefix(line, label.as_str(), strict_case) else {
             continue;
         };
         // "Speaker AB" is not "Speaker A".
@@ -420,9 +447,34 @@ mod tests {
             error.ends_with("start each turn with Speaker A, Speaker B or Speaker C:"),
             "{error}"
         );
-        // `parse` would have joined it to the previous turn.
-        let lenient = Passage::parse(1, "t", "Speaker A: Hi.\nSpeaker C: Me.", &labels()).unwrap();
-        assert_eq!(lenient.lines.len(), 1);
+        // `parse` now also refuses unknown speaker labels instead of merging them.
+        let parsed_err = Passage::parse(1, "t", "Speaker A: Hi.\nSpeaker C: Me.", &labels())
+            .unwrap_err()
+            .to_string();
+        assert!(
+            parsed_err.starts_with("Line 2: \"Speaker C:\""),
+            "{parsed_err}"
+        );
+    }
+
+    #[test]
+    fn parse_rejects_unknown_labels_and_missing_colons_while_normalizing_case() {
+        let err = Passage::parse(1, "t", "Speaker A: Hi.\nSpeaker B Yes.", &labels())
+            .unwrap_err()
+            .to_string();
+        assert_eq!(err, "Line 2: put a colon after \"Speaker B\"");
+
+        let parsed = Passage::parse(
+            1,
+            "tour",
+            "Speaker A: The tour starts at\nTime: ten sharp.\nspeaker b: Great.",
+            &labels(),
+        )
+        .unwrap();
+        assert_eq!(parsed.lines.len(), 2);
+        assert_eq!(parsed.lines[0].text, "The tour starts at Time: ten sharp.");
+        assert_eq!(parsed.lines[1].speaker, "Speaker B");
+        assert_eq!(parsed.lines[1].text, "Great.");
     }
 
     #[test]

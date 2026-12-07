@@ -445,11 +445,15 @@ mod tests {
         for part in &mut exam.parts {
             part.tasks = part.spec.tasks.iter().map(fixture_task).collect();
             let labels: Vec<String> = part.speakers.iter().map(|s| s.label.clone()).collect();
+            let script: Vec<String> = labels
+                .iter()
+                .map(|l| format!("{l}: Hello there."))
+                .collect();
             part.passage = Some(
                 Passage::parse(
                     part.spec.number,
                     format!("Topic {}", part.spec.number),
-                    "Speaker A: Hello there.\nSpeaker B: Hi.",
+                    &script.join("\n"),
                     &labels,
                 )
                 .unwrap(),

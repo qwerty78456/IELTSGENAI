@@ -5,7 +5,7 @@ use uuid::Uuid;
 
 use super::audio::AudioTrack;
 use super::format::{ExamFormat, PartSpec, TaskSpec};
-use super::passage::Passage;
+use super::passage::{Line, Passage};
 use super::speaker::SpeakerConfig;
 use super::task::{Answer, Task};
 use super::voice::speaker_change;
@@ -22,6 +22,10 @@ pub struct ExamPart {
     /// started. Empty until then, and for exams saved before 0.8.
     #[serde(default)]
     pub recorded_for: Vec<SpeakerConfig>,
+    /// The script turns this part was last recorded with. Empty until
+    /// recorded, and for exams saved before 0.11.1.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub recorded_lines: Vec<Line>,
 }
 
 impl ExamPart {
@@ -34,6 +38,7 @@ impl ExamPart {
             tasks: Vec::new(),
             audio: None,
             recorded_for: Vec::new(),
+            recorded_lines: Vec::new(),
         }
     }
 
@@ -44,6 +49,16 @@ impl ExamPart {
     /// recording exists is for the caller to say.
     pub fn recording_stale(&self) -> bool {
         speaker_change(&self.recorded_for, &self.speakers).recording
+    }
+
+    /// True when this part remembers the script turns it was recorded with
+    /// and the current passage differs (or is missing).
+    pub fn script_recording_stale(&self) -> bool {
+        !self.recorded_lines.is_empty()
+            && self
+                .passage
+                .as_ref()
+                .is_none_or(|p| p.lines != self.recorded_lines)
     }
 
     /// Task specs that have no generated task yet.
@@ -172,6 +187,37 @@ mod tests {
         json.as_object_mut().unwrap().remove("recorded_for");
         let loaded: ExamPart = serde_json::from_value(json).unwrap();
         assert!(loaded.recorded_for.is_empty());
+        assert!(loaded.recorded_lines.is_empty());
         assert_eq!(loaded, part);
+    }
+
+    #[test]
+    fn script_recording_stale_tracks_recorded_lines() {
+        let mut part = Exam::new(ExamFormat::ielts_listening(), "Mock", "").parts[0].clone();
+        let labels: Vec<String> = part.speakers.iter().map(|s| s.label.clone()).collect();
+        let passage = Passage::parse(
+            1,
+            "topic",
+            "Speaker A: Hello.\nSpeaker B: Hi there.",
+            &labels,
+        )
+        .unwrap();
+        part.passage = Some(passage.clone());
+        // Empty recorded_lines (legacy saved exam): never derived as stale here.
+        assert!(!part.script_recording_stale());
+
+        part.recorded_lines = passage.lines.clone();
+        assert!(!part.script_recording_stale());
+
+        part.passage.as_mut().unwrap().lines[1].text = "Good morning.".into();
+        assert!(part.script_recording_stale());
+
+        // Reverting back to the recorded turns clears the staleness.
+        part.passage.as_mut().unwrap().lines[1].text = "Hi there.".into();
+        assert!(!part.script_recording_stale());
+
+        // Missing passage while recorded_lines are present is stale.
+        part.passage = None;
+        assert!(part.script_recording_stale());
     }
 }

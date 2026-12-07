@@ -47,9 +47,10 @@ use crate::application::tasks::generate_task;
 use crate::application::topics::suggest_topic;
 use crate::application::usage::{UsageTotals, exam_usage, usage_totals};
 use crate::domain::{
-    AudioRequest, AudioTrack, Exam, ExamAudioRequest, ExamUsage, FormatId, PassageRequest,
-    SpeakerConfig, Task, TaskRequest, TextProvider, UsageStep, ValidationIssue, VoiceChoice,
-    assign_exam_voices, assign_voices, has_errors, validate_exam, validate_passage, validate_task,
+    AudioRequest, AudioTrack, Exam, ExamAudioRequest, ExamPart, ExamUsage, FormatId, Line,
+    PassageRequest, SpeakerConfig, Task, TaskRequest, TextProvider, UsageStep, ValidationIssue,
+    VoiceChoice, assign_exam_voices, assign_voices, has_errors, validate_exam, validate_passage,
+    validate_task,
 };
 use crate::export::naming::test_type;
 use crate::export::{docx, markdown};
@@ -234,7 +235,7 @@ impl ExamState {
             topics: self.work.iter().map(|w| w.topic.clone()).collect(),
             recording_job: self.audio.job_id.clone(),
             recording: self.audio.track.clone(),
-            recording_stale: self.audio.stale,
+            recording_stale: self.audio_script_stale(),
             expressive: self.expressive,
             text_provider: self.text_provider,
             created_at_secs: 0,
@@ -364,6 +365,22 @@ impl ExamState {
         !self.work.iter().any(|w| {
             w.topic_step.is_running() || w.script_step.is_running() || w.tasks_step.is_running()
         })
+    }
+
+    /// Whether the current recording (or active recording job) is out of date
+    /// because a script changed. Uses `recorded_lines` when every part holds
+    /// them, and falls back to the stored `audio.stale` flag for legacy exams.
+    fn audio_script_stale(&self) -> bool {
+        if self.audio.track.is_none() && self.audio.job_id.is_none() {
+            return false;
+        }
+        let tracked = !self.exam.parts.is_empty()
+            && self.exam.parts.iter().all(|p| !p.recorded_lines.is_empty());
+        if tracked {
+            self.exam.parts.iter().any(ExamPart::script_recording_stale)
+        } else {
+            self.audio.stale
+        }
     }
 
     /// The parts whose speakers sound different from the exam recording
@@ -1004,7 +1021,7 @@ pub fn ExamView() -> Element {
                         "One WAV: music, announcements, a sound before each part, 20 seconds to read the questions, \
                          a replay for parts played twice, and the checking time at the end."
                     }
-                    if current.audio.stale {
+                    if current.audio_script_stale() {
                         div { class: "note-box",
                             span { class: "note-icon", "!" }
                             span { "A script changed after this recording was made; render it again." }
@@ -2006,7 +2023,11 @@ async fn run_exam_audio(mut state: Signal<ExamState>, run: u32, request: ExamAud
     }
     stage_current(state, false);
     let exam_id = state.peek().exam.id;
-    let numbers: Vec<u8> = request.parts.iter().map(|p| p.passage.part).collect();
+    let recorded_parts: Vec<(u8, Vec<Line>)> = request
+        .parts
+        .iter()
+        .map(|p| (p.passage.part, p.passage.lines.clone()))
+        .collect();
     let started = start_exam_audio(request, Some(exam_id)).await;
     if !still_current(state, run) {
         return;
@@ -2019,19 +2040,20 @@ async fn run_exam_audio(mut state: Signal<ExamState>, run: u32, request: ExamAud
         }
     };
     {
-        // Keep the voices the server records with (the same rule as here,
-        // so normally nothing changes) and note them as what each part is
-        // recorded with; the save below stores both.
+        // Keep the voices and script turns the server records with (the same
+        // rule as here, so normally nothing changes); the save below stores both.
         let mut s = state.write();
-        for (number, speakers) in numbers.into_iter().zip(started.parts) {
+        for ((number, lines), speakers) in recorded_parts.into_iter().zip(started.parts) {
             if let Some(part) = s.exam.parts.iter_mut().find(|p| p.spec.number == number) {
                 if part.speakers != speakers {
                     part.speakers = speakers.clone();
                 }
                 part.recorded_for = speakers;
+                part.recorded_lines = lines;
             }
         }
         s.audio.job_id = Some(started.job_id.clone());
+        s.audio.stale = s.audio_script_stale();
     }
     auto_save(state);
     fetch_exam_audio(state, run, started.job_id, true).await;
@@ -2063,7 +2085,7 @@ async fn fetch_exam_audio(mut state: Signal<ExamState>, run: u32, job_id: String
                 Some(track) => {
                     s.audio.track = Some(track);
                     s.audio.progress = 1.0;
-                    s.audio.stale = false;
+                    s.audio.stale = s.audio_script_stale();
                     s.audio.step = Step::Done;
                     true
                 }

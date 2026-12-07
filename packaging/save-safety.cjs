@@ -8,6 +8,7 @@ const path = require('node:path');
 const net = require('node:net');
 const {spawn} = require('node:child_process');
 const {randomUUID} = require('node:crypto');
+const {DatabaseSync} = require('node:sqlite');
 const {chromium} = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const gate = () => { let resolve; const promise = new Promise(r => { resolve = r; }); return {promise, resolve}; };
 const pause = ms => new Promise(r => setTimeout(r, ms));
@@ -34,6 +35,7 @@ async function until(check, label) {
         ['--config-dir', base, '--no-open', '--non-interactive'], {cwd:base, env, windowsHide:true, stdio:['ignore','pipe','pipe']});
     const log = fs.createWriteStream(path.join(base,'server.log')); server.stdout.pipe(log); server.stderr.pipe(log);
     let browser;
+    let db;
     const pendingGates = [];
     try {
         await until(async () => { try { return (await fetch(url)).ok; } catch { return false; } }, 'server startup');
@@ -237,12 +239,102 @@ async function until(check, label) {
         await waitTitle(b,'Unarmed local draft');
         const warns = await b.evaluate(()=>!window.dispatchEvent(new Event('beforeunload',{cancelable:true})));
         assert(warns,'beforeunload protects unsaved in-session draft');
+
+        // Group 11 (F1): failed regeneration preserves saved scripts, questions, and recording.
+        db = new DatabaseSync(path.join(base,'data','jobs.db'));
+        const makeWav = () => {
+            const wav = Buffer.alloc(44 + 48000);
+            wav.write('RIFF'); wav.writeUInt32LE(wav.length - 8, 4); wav.write('WAVE', 8);
+            wav.write('fmt ', 12); wav.writeUInt32LE(16, 16); wav.writeUInt16LE(1, 20);
+            wav.writeUInt16LE(1, 22); wav.writeUInt32LE(24000, 24); wav.writeUInt32LE(48000, 28);
+            wav.writeUInt16LE(2, 32); wav.writeUInt16LE(16, 34); wav.write('data', 36);
+            wav.writeUInt32LE(48000, 40);
+            return wav;
+        };
+        const fixture = JSON.parse(fs.readFileSync(path.resolve(__dirname,'../src/application/fixtures/saved_exam_0_7_1.json'),'utf8'));
+        const nowSecs = Math.floor(Date.now() / 1000);
+        const f1Job = randomUUID();
+        fs.writeFileSync(path.join(base,'data','audio',f1Job+'.wav'), makeWav());
+        db.prepare("INSERT INTO jobs(id,kind,state,progress,output_path,created_at_secs,finished_at_secs) VALUES (?,'exam_audio','completed',1.0,?,?,?)")
+            .run(f1Job, f1Job+'.wav', nowSecs, nowSecs);
+        const f1Exam = structuredClone(fixture);
+        f1Exam.exam.id = randomUUID(); f1Exam.exam.title = 'F1 regen preservation';
+        f1Exam.revision = 0; f1Exam.recording_job = f1Job; f1Exam.recording = null; f1Exam.recording_stale = false;
+        for (const p of f1Exam.exam.parts) {
+            if (!p.passage) {
+                p.passage = {
+                    part: p.spec.number,
+                    topic: `Topic ${p.spec.number}`,
+                    lines: p.speakers.map(s => ({speaker: s.label, text: 'Hello there.'})),
+                    written_for: structuredClone(p.speakers),
+                };
+            }
+            p.recorded_lines = structuredClone(p.passage.lines);
+        }
+        assert((await api('save_exam',{request:{saved:f1Exam,expected_revision:0,mutation_id:randomUUID()}})).Saved);
+        await ready(b); await open(b,'F1 regen preservation');
+        await b.locator('audio').waitFor();
+        const beforeF1 = await api('load_exam',{id:f1Exam.exam.id});
+        const f1Route = /generate_passage|generate_task|start_exam_audio/;
+        await b.route(f1Route, route => route.fulfill({status:503,contentType:'text/plain',body:'Simulated 503 outage'}));
+        await b.locator('.part-card').first().getByRole('button',{name:'Regenerate script + questions',exact:true}).click();
+        await b.locator('.step.failed').filter({hasText:/Script generation failed:/}).first().waitFor();
+        await b.locator('.part-card').first().getByRole('button',{name:'Regenerate questions',exact:true}).click();
+        await b.locator('.step.failed').filter({hasText:/Question generation failed:/}).first().waitFor();
+        await b.getByRole('button',{name:'Render exam audio',exact:true}).click();
+        await b.locator('.error-box').filter({hasText:/Could not start the recording:/}).waitFor();
+        await b.unroute(f1Route);
+        const afterF1 = await api('load_exam',{id:f1Exam.exam.id});
+        assert.equal(afterF1.revision, beforeF1.revision);
+        assert.equal(afterF1.exam.parts[0].passage.lines.length, beforeF1.exam.parts[0].passage.lines.length);
+        assert.equal(afterF1.exam.parts[0].tasks.length, beforeF1.exam.parts[0].tasks.length);
+        assert.equal(afterF1.recording_job, f1Job);
+        assert.notEqual(afterF1.recording, null);
+        assert.equal(await b.locator('audio').count(), 1);
+        console.log('PASS: failed script, question, and audio regeneration preserves saved data');
+
+        // Group 12 (F2): stale recording warning survives job completion and Check again.
+        const f2Job = randomUUID();
+        db.prepare("INSERT INTO jobs(id,kind,state,progress,created_at_secs) VALUES (?,'exam_audio','processing',0.5,?)")
+            .run(f2Job, nowSecs);
+        const f2Exam = structuredClone(fixture);
+        f2Exam.exam.id = randomUUID(); f2Exam.exam.title = 'F2 stale recording';
+        f2Exam.revision = 0; f2Exam.recording_job = f2Job; f2Exam.recording = null; f2Exam.recording_stale = false;
+        for (const p of f2Exam.exam.parts) {
+            if (p.passage) p.recorded_lines = structuredClone(p.passage.lines);
+        }
+        assert((await api('save_exam',{request:{saved:f2Exam,expected_revision:0,mutation_id:randomUUID()}})).Saved);
+        await ready(b); await open(b,'F2 stale recording');
+        await b.locator('.loading-popup-close').waitFor();
+        await b.locator('.loading-popup-close').click();
+        const f2Card = b.locator('.part-card').first();
+        await f2Card.locator('summary').filter({hasText:/^Script:/}).click();
+        await f2Card.getByRole('button',{name:'Edit script',exact:true}).click();
+        const editedScript = f2Exam.exam.parts[0].passage.lines
+            .map((l, idx) => `${l.speaker}: ${l.text}${idx === 0 ? ' Edited after cancel.' : ''}`)
+            .join('\n');
+        await b.getByRole('textbox',{name:'Script',exact:true}).fill(editedScript);
+        await b.getByRole('button',{name:'Apply script',exact:true}).click();
+        const staleMsg = 'A script changed after this recording was made; render it again.';
+        await b.getByText(staleMsg, {exact:true}).waitFor();
+        await until(async()=>(await api('load_exam',{id:f2Exam.exam.id})).recording_stale === true,'f2 stale saved');
+        fs.writeFileSync(path.join(base,'data','audio',f2Job+'.wav'), makeWav());
+        db.prepare("UPDATE jobs SET state='completed',progress=1.0,output_path=?,finished_at_secs=? WHERE id=?")
+            .run(f2Job+'.wav', Math.floor(Date.now()/1000), f2Job);
+        await b.getByRole('button',{name:'Check again',exact:true}).click();
+        await b.locator('audio').waitFor();
+        await until(async()=>(await api('load_exam',{id:f2Exam.exam.id})).recording !== null,'f2 recording recovered');
+        assert.equal(await b.getByText(staleMsg, {exact:true}).count(), 1, 'stale warning stays visible after Check again');
+        assert.equal((await api('load_exam',{id:f2Exam.exam.id})).recording_stale, true, 'server keeps recording_stale=true');
+        console.log('PASS: stale recording warning survives job completion and Check again');
+
         await b.screenshot({path:path.resolve('target/save-safety-browser.png'),fullPage:true});
         assert.deepEqual(errors,[]);
         console.log('PASS: unarmed drafts and beforeunload warning; no browser runtime errors');
     } finally {
         for (const item of pendingGates) item.resolve();
         await browser?.close();
+        db?.close();
         try {
             const info = JSON.parse(fs.readFileSync(path.join(base,'data','instance.json'),'utf8'));
             const response = await fetch(url+'/instance/stop',{method:'POST',headers:{'x-listening-exam-generator-stop':info.stop_token}});

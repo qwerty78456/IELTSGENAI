@@ -1926,21 +1926,21 @@ async fn run_part_script(mut state: Signal<ExamState>, run: u32, i: usize) -> bo
     };
     if succeeded {
         auto_save(state);
+        // The summary for the download names, once the last script of a run is
+        // in: one request for the exam, not one per part.
+        let (all_written, any_script) = {
+            let s = state.peek();
+            (
+                s.work.iter().all(|w| !w.script_step.is_running()),
+                s.exam.parts.iter().any(|p| p.passage.is_some()),
+            )
+        };
+        if all_written && any_script {
+            let request = exam_name(&state.peek());
+            prefetch(state, request.source, request.exam, request.provider);
+        }
     } else {
         spawn_forever(refresh_spend(state));
-    }
-    // The summary for the download names, once the last script of a run is
-    // in: one request for the exam, not one per part.
-    let (all_written, any_script) = {
-        let s = state.peek();
-        (
-            s.work.iter().all(|w| !w.script_step.is_running()),
-            s.exam.parts.iter().any(|p| p.passage.is_some()),
-        )
-    };
-    if all_written && any_script {
-        let request = exam_name(&state.peek());
-        prefetch(state, request.source, request.exam, request.provider);
     }
     usable
 }

@@ -1190,9 +1190,11 @@ async fn run_script(
     };
     // The summary for the download names, ready before the first file is.
     // (Bound first: an `if let` would hold the read across `prefetch`'s write.)
-    let request = part_name(&state.peek());
-    if let Some(request) = request {
-        prefetch(state, request.source, request.exam, request.provider);
+    if passage.is_some() {
+        let request = part_name(&state.peek());
+        if let Some(request) = request {
+            prefetch(state, request.source, request.exam, request.provider);
+        }
     }
     passage
 }

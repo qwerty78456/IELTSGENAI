@@ -2,7 +2,10 @@ param([switch]$SkipAppBuild)
 $ErrorActionPreference = 'Stop'
 Set-Location (Split-Path $PSScriptRoot -Parent)
 function Check-Exit { if ($LASTEXITCODE -ne 0) { throw "Build command failed: $LASTEXITCODE" } }
-if ((rustc --version) -notmatch '^rustc 1\.92\.0 ') { throw 'Rust 1.92.0 is required' }
+$rustcMatch = [regex]::Match((rustc --version), '^rustc (\d+\.\d+\.\d+) ')
+if (-not $rustcMatch.Success -or ([version]$rustcMatch.Groups[1].Value -lt [version]'1.92.0')) {
+    throw "Rust 1.92.0 or newer is required (found: $(rustc --version))"
+}
 if ((dx --version) -notmatch '0\.7\.9') { throw 'Dioxus CLI 0.7.9 is required' }
 $version = [regex]::Match((Get-Content Cargo.toml -Raw), '(?m)^version = "([^"]+)"').Groups[1].Value
 New-Item -ItemType Directory -Force dist,target/portable | Out-Null

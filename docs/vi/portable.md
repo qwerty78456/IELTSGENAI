@@ -44,5 +44,5 @@ pwsh -NoProfile -File packaging/build-linux.ps1 -Connection ielts-portable-build
 Mỗi bản phát hành chạy đủ `cargo fmt --check`, kiểm tra 3 target (`default`, `server`, `wasm32`) với `--locked`, toàn bộ unit test `server`, cùng `packaging/smoke.py` trong thư mục tạm có chứa dấu cách/Unicode (không gọi API trả phí).
 
 Xem chi tiết kết quả đo đạc mới nhất tại:
-- [Biên bản kiểm thử Windows `v0.11.1`](../portable-verification-v0.11.1.md) (`10,046,464` bytes, SHA-256 `ddd9b6655a4422d43a501b4af5f7b9b6ed70ddb6ea69a59fb2f5788af7a0cf2e`)
+- [Biên bản kiểm thử Windows & Linux `v0.11.1`](../portable-verification-v0.11.1.md) (Windows EXE `10,046,464` bytes, SHA-256 `ddd9b6655a4422d43a501b4af5f7b9b6ed70ddb6ea69a59fb2f5788af7a0cf2e`; Linux AppImage `13,814,264` bytes, SHA-256 `008add510a28b183addb25dd9611981e45746a9fd89f735262012f098165b395`)
 - [Biên bản `v0.11.0`](../portable-verification-v0.11.0.md), [`v0.10.0`](../portable-verification-v0.10.0.md), [`v0.9.1`](../portable-verification-v0.9.1.md), [`v0.9.0`](../portable-verification-v0.9.0.md).
